@@ -56,20 +56,23 @@ Instructors keep their employee ID as an integer, and subjects their code, as to
 - A `course_offering_id` on `grades` rows. Grade reports have no offer number, so a grade row links through its subject and number, or, when that subject and number is in several offerings in its term, through its section's offer number. The few grade rows neither decides stay unlinked: 21 of 556,041.
 - `legacy_ids`, mapping each replaced course and course offering ID to its current one.
 - `course_grades`, `subject_grades` and `instructor_grades`, the totals the explore pages sort and filter: how many A to F grades were given, from how many grade rows, and their GPA. Redacted rows have no counts and don't count. An instructor is credited with a grade row when they teach any section of its listing with its section number, once however many such sections they teach; the old tables joined on section number alone, which counted a lecture and a lab with the same number twice.
-- Later, the search index.
-
+- `course_search`, `subject_search` and `instructor_search`, the FTS5 search tables.
 
 ### Search
 
 The API searches courses, subjects and instructors with Elasticsearch, through Searchkick. Course names, subject names and course numbers match anywhere inside a word, results rank by relevance, the API's 78 course synonyms (such as "ii" for "2") and 1,431 instructor nicknames expand queries, and typos are tolerated when a query finds fewer than 5 results.
 
-SQLite's [FTS5](https://www.sqlite.org/fts5.html) covers the same ground at Madgrades' size, about 14,000 courses:
+SQLite's [FTS5](https://www.sqlite.org/fts5.html) covers the same ground at Madgrades' size, about 14,000 courses, in about 9 MB:
 
-- The trigram tokenizer matches inside words, and ranks with BM25.
-- Synonyms and nicknames go into the indexed text, so queries need no expansion.
-- FTS5 has no typo tolerance. When a query finds fewer than 5 results, the API retries it against the index's vocabulary by edit distance, which is small enough to scan.
+- Words match the start of indexed words, with whole words ranking higher, and results rank by BM25. A course's number counts most, then its subjects, then its titles. Searching inside words, as Elasticsearch does, would take the trigram tokenizer, which can't match words under 3 letters like "cs", so search matches word starts instead.
+- A course is also indexed by its subjects' abbreviations without spaces ("compsci", "ece") and their initials ("cs").
+- Among similar matches, courses and instructors with more graded students rank higher, so "spanish" lists the Spanish courses most students take first.
+- Synonyms and nicknames go into the indexed text, in a lower-weighted column, so queries need no expansion.
+- FTS5 has no typo tolerance. When a query finds fewer than 5 results, it's retried with each word also matching the indexed words one typo away, from the index's vocabulary.
 
-Step 6 checks this against Elasticsearch: a set of real queries, such as "cs 300", "math340", "machine learning" and misspelled names, must return the same top results from both.
+Courses match any of a query's words, subjects and instructors all of them, as in the API. The `search` command runs these queries, for the API to copy.
+
+Step 6 checked this against Elasticsearch with 30 course queries, such as "cs 300", "math340" and "machine learning", and instructor queries with misspellings. Top results match or improve on production's: "ece 252" finds E C E 252 first, "calculus ii" finds Calculus 2, and "jim smith" finds James Smith.
 
 ## Code
 
