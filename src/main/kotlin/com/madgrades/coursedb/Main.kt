@@ -8,13 +8,14 @@ import picocli.CommandLine
 import picocli.CommandLine.Command
 import picocli.CommandLine.Mixin
 import picocli.CommandLine.Option
+import picocli.CommandLine.Parameters
 
 @Command(
   name = "madgrades-course-db",
   mixinStandardHelpOptions = true,
   description = ["Builds the Madgrades database from madgrades-course-data."],
   version = ["1.0.0"],
-  subcommands = [BuildCommand::class, ReportCommand::class],
+  subcommands = [BuildCommand::class, ReportCommand::class, SearchCommand::class],
 )
 class MadgradesCourseDb {
   companion object {
@@ -52,6 +53,12 @@ class BuildCommand : Callable<Int> {
   @Option(names = ["-o", "--output"], description = ["Default: \${DEFAULT-VALUE}."])
   var output: Path = Path.of("madgrades.sqlite")
 
+  @Option(names = ["--course-synonyms"], description = ["Default: \${DEFAULT-VALUE}."])
+  var courseSynonyms: Path = Path.of("search/course_synonyms.csv")
+
+  @Option(names = ["--nicknames"], description = ["Default: \${DEFAULT-VALUE}."])
+  var nicknames: Path = Path.of("search/nicknames.csv")
+
   override fun call(): Int {
     print(
       Build.run(
@@ -59,6 +66,8 @@ class BuildCommand : Callable<Int> {
         output,
         LegacyOfferings.read(inputs.legacyIds),
         Splits.read(inputs.splits),
+        Synonyms.read(courseSynonyms),
+        Synonyms.read(nicknames),
       )
     )
     return 0
@@ -88,5 +97,60 @@ class ReportCommand : Callable<Int> {
       )
     )
     return 0
+  }
+}
+
+@Command(
+  name = "search",
+  mixinStandardHelpOptions = true,
+  description = ["Searches a database that build wrote, printing the top results."],
+)
+class SearchCommand : Callable<Int> {
+  enum class Kind {
+    courses,
+    subjects,
+    instructors,
+  }
+
+  @Option(names = ["--database"], description = ["Default: \${DEFAULT-VALUE}."])
+  var database: Path = Path.of("madgrades.sqlite")
+
+  @Option(names = ["--limit"], description = ["Default: \${DEFAULT-VALUE}."]) var limit: Int = 10
+
+  @Parameters(index = "0", description = ["One of: \${COMPLETION-CANDIDATES}."])
+  lateinit var kind: Kind
+
+  @Parameters(index = "1..*", description = ["The query."]) lateinit var query: List<String>
+
+  override fun call(): Int {
+    DriverManager.getConnection("jdbc:sqlite:file:$database?mode=ro").use { db ->
+      val search = Search(db)
+      val q = query.joinToString(" ")
+      val (ids, describe) =
+        when (kind) {
+          Kind.courses -> search.courses(q, limit) to COURSE
+          Kind.subjects -> search.subjects(q, limit) to SUBJECT
+          Kind.instructors -> search.instructors(q, limit) to INSTRUCTOR
+        }
+      db.prepareStatement(describe).use { s ->
+        for (id in ids) {
+          s.setString(1, id)
+          s.executeQuery().use { r -> if (r.next()) println("$id\t${r.getString(1)}") }
+        }
+      }
+    }
+    return 0
+  }
+
+  private companion object {
+    const val COURSE =
+      "SELECT (SELECT group_concat(subject, '/') FROM (SELECT DISTINCT " +
+        "coalesce(s.abbreviation, o.subject_code) AS subject " +
+        "FROM course_offerings co JOIN offerings o USING (course_offering_id) " +
+        "LEFT JOIN subjects s USING (subject_code) WHERE co.course_id = c.course_id " +
+        "ORDER BY subject)) || ' ' || course_number || ' ' || title " +
+        "FROM courses c WHERE course_id = ?"
+    const val SUBJECT = "SELECT abbreviation || ' ' || name FROM subjects WHERE subject_code = ?"
+    const val INSTRUCTOR = "SELECT name FROM instructors WHERE instructor_id = ?"
   }
 }

@@ -24,11 +24,19 @@ To build the database, export course-data's database from a checkout of [madgrad
 java -jar target/madgrades-course-db.jar build --database target/course-data/madgrades.sqlite -o target/madgrades.sqlite
 ```
 
-`build` prints how the IDs compare with the legacy ones. `report` prints the same without writing a database.
+`build` prints how the IDs compare with the legacy ones. `report` prints the same without writing a database. `search` queries a built database, for checking search results:
+
+```bash
+java -jar target/madgrades-course-db.jar search --database target/madgrades.sqlite courses machine learning
+```
 
 ## Corrections
 
 `corrections/splits.csv` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add a row by hand when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split.
+
+## Search synonyms
+
+`search/course_synonyms.csv` lists words that mean the same in course titles and subject names, one group per line, such as `ii, 2, two, second`. `search/nicknames.csv` does the same for instructors' first names. Both came from the Madgrades API.
 
 ## Pull requests
 
