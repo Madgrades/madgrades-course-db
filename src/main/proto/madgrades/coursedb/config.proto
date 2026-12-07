@@ -1,0 +1,42 @@
+// Schema for the hand-edited files in config/, which the build reads.
+
+edition = "2023";
+
+package madgrades.coursedb;
+
+option java_package = "com.madgrades.coursedb.config";
+option java_multiple_files = true;
+option java_outer_classname = "ConfigProto";
+
+// config/splits.textproto: course numbers reused for unrelated courses.
+message Splits {
+  repeated Split splits = 1;
+}
+
+// A subject and number whose offerings from a term on are a different course from those before.
+// A rename of the same course isn't a split.
+message Split {
+  // Required. The subject's code, e.g. "320" for E C E.
+  string subject_code = 1;
+
+  // Required. e.g. 561.
+  int32 course_number = 2;
+
+  // Required. The new course's first term, e.g. 1222 for fall 2021.
+  int32 term_code = 3;
+
+  // Required. The two courses, e.g. "Charged Particle Accelerators until 2008; Probability and
+  // Information Theory in Machine Learning from 2022".
+  string reason = 4;
+}
+
+// config/course_synonyms.textproto and config/nicknames.textproto: words search treats as the same.
+message Synonyms {
+  repeated SynonymGroup groups = 1;
+}
+
+// Words that mean the same, e.g. "ii", "2", "two" and "second". A word in several groups has the
+// words of all of them as synonyms.
+message SynonymGroup {
+  repeated string words = 1;
+}

@@ -1,0 +1,83 @@
+# proto-file: ../src/main/proto/madgrades/coursedb/config.proto
+# proto-message: madgrades.coursedb.Synonyms
+#
+# Words that mean the same in course titles and subject names, which search treats as the same.
+
+groups { words: ["i", "1", "one", "first"] }
+groups { words: ["ii", "2", "two", "second"] }
+groups { words: ["iii", "3", "three", "third"] }
+groups { words: ["iv", "4", "four", "fourth"] }
+groups { words: ["v", "5", "five", "fifth"] }
+groups { words: ["vi", "6", "six", "sixth"] }
+groups { words: ["vii", "7", "seven", "seventh"] }
+groups { words: ["viii", "8", "eight", "eighth"] }
+groups { words: ["ix", "9", "nine", "ninth"] }
+groups { words: ["x", "10", "ten", "tenth"] }
+groups { words: ["adm", "administration"] }
+groups { words: ["adv", "advanced", "advnc"] }
+groups { words: ["amer", "american", "america"] }
+groups { words: ["anal", "analysis", "analyss"] }
+groups { words: ["appl", "applications", "applicatns"] }
+groups { words: ["appl", "applied"] }
+groups { words: ["bi", "bisexual"] }
+groups { words: ["children", "chldrn"] }
+groups { words: ["clinicl", "clinical", "clin"] }
+groups { words: ["counseling", "counselng"] }
+groups { words: ["curric", "curricular"] }
+groups { words: ["curric", "curriculum"] }
+groups { words: ["design", "dsgn"] }
+groups { words: ["developmt", "development"] }
+groups { words: ["disabil", "disability", "disabilities", "disablty"] }
+groups { words: ["econ", "economy", "economics"] }
+groups { words: ["ed", "education"] }
+groups { words: ["engr", "engineer"] }
+groups { words: ["engr", "engineering"] }
+groups { words: ["fldwk", "fieldwork"] }
+groups { words: ["gen", "general"] }
+groups { words: ["glb", "global"] }
+groups { words: ["grad", "graduate"] }
+groups { words: ["grad", "graduate", "grd"] }
+groups { words: ["hist", "history"] }
+groups { words: ["hlth", "health"] }
+groups { words: ["ind", "individual"] }
+groups { words: ["indep", "independent", "indept", "indpt", "inpt", "ind"] }
+groups { words: ["integrat", "integrative"] }
+groups { words: ["interdis", "interdisciplinary"] }
+groups { words: ["intern", "internship"] }
+groups { words: ["intro", "introduction"] }
+groups { words: ["invstmt", "investment"] }
+groups { words: ["lab", "laboratory"] }
+groups { words: ["les", "lesbian"] }
+groups { words: ["lib", "library"] }
+groups { words: ["lit", "literature"] }
+groups { words: ["med", "medical"] }
+groups { words: ["mgt", "management", "mngmnt"] }
+groups { words: ["natl", "national"] }
+groups { words: ["org", "organization"] }
+groups { words: ["ornamntl", "ornamental"] }
+groups { words: ["phm", "pharmacy"] }
+groups { words: ["pol", "politics", "political", "poli"] }
+groups { words: ["pract", "practice"] }
+groups { words: ["pract", "practicum"] }
+groups { words: ["practm", "practicum"] }
+groups { words: ["presnt", "present", "prsnt"] }
+groups { words: ["primary", "prim"] }
+groups { words: ["prnt", "print"] }
+groups { words: ["prof", "professional"] }
+groups { words: ["prog", "program"] }
+groups { words: ["rdg", "reading"] }
+groups { words: ["recov", "recovery"] }
+groups { words: ["reg", "region", "regional"] }
+groups { words: ["reg", "regular"] }
+groups { words: ["relig", "religious", "religion"] }
+groups { words: ["representn", "representation"] }
+groups { words: ["rsch", "research", "rsrch"] }
+groups { words: ["sci", "science"] }
+groups { words: ["smr", "seminar"] }
+groups { words: ["soc", "social"] }
+groups { words: ["soc", "sociology"] }
+groups { words: ["trnsgen", "transgender"] }
+groups { words: ["tv", "television"] }
+groups { words: ["undergr", "undergraduate", "undergrad"] }
+groups { words: ["visualization", "visualz", "visuals"] }
+groups { words: ["yr", "year"] }

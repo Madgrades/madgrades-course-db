@@ -26,8 +26,11 @@ class MainTest {
       "term_code,course_number,subject_codes,offering_id,course_id\n" +
         "1084,561,320,${first.id},${LegacyIds.course(561, first.id)}\n",
     )
-    val splits = dir.resolve("splits.csv")
-    Files.writeString(splits, "subject_code,course_number,term_code,reason\n320,561,1222,reused\n")
+    val splits = dir.resolve("splits.textproto")
+    Files.writeString(
+      splits,
+      """splits { subject_code: "320" course_number: 561 term_code: 1222 reason: "reused" }""",
+    )
     inputs = arrayOf("--database", "${db.path}", "--legacy-ids", "$legacy", "--splits", "$splits")
   }
 

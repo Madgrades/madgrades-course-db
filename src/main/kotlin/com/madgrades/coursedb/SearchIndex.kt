@@ -1,6 +1,6 @@
 package com.madgrades.coursedb
 
-import java.nio.file.Files
+import com.madgrades.coursedb.config.Synonyms as SynonymsConfig
 import java.nio.file.Path
 import java.sql.Connection
 
@@ -112,8 +112,8 @@ object SearchIndex {
 }
 
 /**
- * Groups of words that mean the same, such as "ii, 2, two, second", one group per line of a file
- * without a header. A word in several groups has the words of all of them as synonyms.
+ * Groups of words that mean the same, such as "ii", "2", "two" and "second". A word in several
+ * groups has the words of all of them as synonyms.
  */
 class Synonyms(groups: List<List<String>>) {
   private val synonyms: Map<String, Set<String>> =
@@ -134,8 +134,9 @@ class Synonyms(groups: List<List<String>>) {
   }
 
   companion object {
+    /** Reads a `config/` synonyms file. */
     fun read(path: Path) =
-      Synonyms(Files.readAllLines(path).filter { it.isNotBlank() }.map { it.split(',') })
+      Synonyms(readTextproto(path, SynonymsConfig.newBuilder()).groupsList.map { it.wordsList })
   }
 }
 

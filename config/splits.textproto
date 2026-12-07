@@ -1,0 +1,78 @@
+# proto-file: ../src/main/proto/madgrades/coursedb/config.proto
+# proto-message: madgrades.coursedb.Splits
+#
+# Course numbers reused for unrelated courses. Add one when a number's title changes to an unrelated
+# course; a rename of the same course isn't a split.
+
+splits {
+  subject_code: "320"
+  course_number: 561
+  term_code: 1222
+  reason: "E C E 561: Charged Particle Accelerators until 2008; Probability and Information Theory in Machine Learning from 2022"
+}
+splits {
+  subject_code: "741"
+  course_number: 326
+  term_code: 1134
+  reason: "DANCE 326: Intro to Asian Performance until 2001; Ballet Technique III-B from 2013"
+}
+splits {
+  subject_code: "416"
+  course_number: 577
+  term_code: 1092
+  reason: "GEOG 577: History of Cartography until 1999; Environmental Modeling with GIS from 2009"
+}
+splits {
+  subject_code: "448"
+  course_number: 340
+  term_code: 1202
+  reason: "HISTORY 340: Revolution and Fascism in Spain, Italy and Portugal until 2004; Cultural History of Korea from 2020"
+}
+splits {
+  subject_code: "424"
+  course_number: 273
+  term_code: 1252
+  reason: "GERMAN 273: Intensive German III until 2000; God & Money from 2025"
+}
+splits {
+  subject_code: "359"
+  course_number: 620
+  term_code: 1242
+  reason: "DS 620: Dyeing of Fibrous Material until 1999; Visual Thinking and Problem Solving from 2024"
+}
+splits {
+  subject_code: "320"
+  course_number: 535
+  term_code: 1262
+  reason: "E C E 535: Optical Fiber Communication until 2008; Intro to Quantum Sensing from 2026"
+}
+splits {
+  subject_code: "250"
+  course_number: 353
+  term_code: 1124
+  reason: "COM ARTS 353: Radio Programming and Production until 2000; Film History Since 1960 from 2012"
+}
+splits {
+  subject_code: "600"
+  course_number: 733
+  term_code: 1142
+  reason: "MATH 733: Computational Methods for Large Sparse Systems until 2004; Theory of Probability I from 2014"
+}
+splits {
+  subject_code: "692"
+  course_number: 317
+  term_code: 1186
+  reason: "NURSING 317: Health Assessment until 2004; Pharmacology for Nursing Practice from 2018"
+}
+splits {
+  subject_code: "942"
+  course_number: 221
+  term_code: 1194
+  reason: "THEATRE 221: World Theatre and Drama to the 18th Century until 2005; Costume Studio Practicum from 2019"
+}
+splits {
+  subject_code: "320"
+  course_number: 763
+  term_code: 1264
+  reason: "E C E 763: Computers in Medicine until 2010; Trustworthy AI from 2026"
+}

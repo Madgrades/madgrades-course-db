@@ -30,13 +30,12 @@ java -jar target/madgrades-course-db.jar build --database target/course-data/mad
 java -jar target/madgrades-course-db.jar search --database target/madgrades.sqlite courses machine learning
 ```
 
-## Corrections
+## Config
 
-`corrections/splits.csv` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add a row by hand when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split.
+The hand-edited files are in `config/`, as textproto with the schema in [`config.proto`](src/main/proto/madgrades/coursedb/config.proto). Everything else in the repo is code or data the build writes.
 
-## Search synonyms
-
-`search/course_synonyms.csv` lists words that mean the same in course titles and subject names, one group per line, such as `ii, 2, two, second`. `search/nicknames.csv` does the same for instructors' first names. Both came from the Madgrades API.
+- `splits.textproto` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add one when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split.
+- `course_synonyms.textproto` groups words search treats as the same in course titles and subject names, such as "ii", "2", "two" and "second". `nicknames.textproto` does the same for instructors' first names.
 
 ## Pull requests
 
