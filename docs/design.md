@@ -6,6 +6,7 @@ madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/m
 
 - **Input:** course-data's `tables/`, at a pinned commit.
 - **Output:** `madgrades.sqlite`, built in CI and published as a release. The API opens it read-only, so a data update is a file swap rather than a reload.
+- **Corrections:** `corrections/`, the cases the data can't decide, such as reused course numbers.
 - **Legacy IDs:** `legacy_ids/`, every ID that was published and later replaced. Rows are only ever added.
 
 The build is deterministic: the same course-data commit always produces the same database.
@@ -20,9 +21,15 @@ An offering's ID is the name-based UUID (`UUID.nameUUIDFromBytes`) of its term c
 
 ### Courses
 
-A course is its offerings across terms. Listings that share a subject and number in different terms belong to the same course, as before, with one change: a listing that reappears after 8 or more years without being offered, under a different title, starts a new course. UW–Madison only reuses a course number after 8 years without enrollment ([UW-1064](https://policy.wisc.edu/library/UW-1064)). This fixes reused numbers being merged, such as E C E 561, which was an accelerator physics course until 2008 and a machine learning course from 2022.
+A course is its offerings across terms. Listings that share a subject and number in different terms belong to the same course, as before.
 
-The gap alone isn't enough: of the 1,208 listings in course-data with a gap of 8 or more years, 777 have the same title on both sides, courses that went unoffered and came back. Titles are compared ignoring case and punctuation, and a missing title never starts a new course. The diff report lists every split for review.
+UW–Madison can reuse a course number after 8 years without enrollment ([UW-1064](https://policy.wisc.edu/library/UW-1064)), which merges unrelated courses. E C E 561, for example, was an accelerator physics course until 2008 and a machine learning course from 2022. Rather than guess with a rule, reused numbers are split by corrections:
+
+- `corrections/splits.csv` lists a subject, a number and a term. Offerings of that listing from that term on start a new course.
+- Each correction has a comment saying why, like the extractor's [corrections](https://github.com/Madgrades/madgrades-extractor/blob/main/docs/corrections.md).
+- The diff report lists candidates, listings that come back after 8 or more years under a different title, to review. Of the 1,208 listings in course-data with such a gap, 777 keep their title, so a gap alone isn't evidence.
+
+A split replaces the IDs of the courses it affects, so it adds them to `legacy_ids/` like any other change.
 
 ### IDs
 
@@ -56,7 +63,7 @@ Each step is one pull request:
 1. This design.
 2. Build tooling, and the legacy ID formulas with tests.
 3. `legacy_ids/offerings.csv`, starting with production's last seed.
-4. Offerings, courses, IDs and legacy matching, with a report of how the result differs from production.
+4. Offerings, courses, IDs, legacy matching and corrections, with a report of how the result differs from production.
 5. The remaining tables.
 6. Aggregates and search.
 7. CI that builds and publishes `madgrades.sqlite`, and checks that no published ID goes missing.
