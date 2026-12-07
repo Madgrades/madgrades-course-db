@@ -79,4 +79,24 @@ class MainTest {
     assertThat(run("search", "--database", "$output", "courses", "ml")).endsWith("\t320 561 ML\n")
     assertThat(run("search", "--database", "$output", "instructors", "nobody")).isEmpty()
   }
+
+  @Test
+  fun `retire adds the published IDs a build would lose, so build passes`() {
+    val published = dir.resolve("published.sqlite")
+    // Published when E C E 561 was cross-listed with COMP SCI, which course-data no longer has.
+    val first =
+      CourseDataDb(dir.resolve("first.sqlite"))
+        .offerings("1222,266,561,2,ML,266-561,", "1222,320,561,1,ML,266-561,")
+    run("build", "--database", "${first.path}", "--legacy-ids", inputs[3], "-o", "$published")
+    val output = dir.resolve("madgrades.sqlite")
+
+    assertThat(
+        CommandLine(MadgradesCourseDb())
+          .execute("build", *inputs, "-o", "$output", "--published", "$published")
+      )
+      .isNotEqualTo(0)
+    assertThat(run("retire", *inputs, "--published", "$published"))
+      .isEqualTo("Added 1 legacy offerings to ${inputs[3]}\n")
+    run("build", *inputs, "-o", "$output", "--published", "$published")
+  }
 }

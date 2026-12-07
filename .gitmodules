@@ -1,0 +1,4 @@
+[submodule "course-data"]
+	path = course-data
+	url = https://github.com/Madgrades/madgrades-course-data.git
+	shallow = true

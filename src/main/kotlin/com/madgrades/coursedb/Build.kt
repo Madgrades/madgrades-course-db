@@ -13,7 +13,11 @@ import java.util.UUID
  * `grades` rows.
  */
 object Build {
-  /** Builds [output] from course-data's database at [input], returning a report. */
+  /**
+   * Builds [output] from course-data's database at [input], returning a report. With [published],
+   * the last published database, fails if any of its IDs would stop working: `retire` adds them to
+   * the legacy IDs.
+   */
   fun run(
     input: Path,
     output: Path,
@@ -21,7 +25,21 @@ object Build {
     splits: List<Split>,
     courseSynonyms: Synonyms = Synonyms(emptyList()),
     nicknames: Synonyms = Synonyms(emptyList()),
+    published: Path? = null,
   ): String {
+    if (published != null) {
+      val missing =
+        readOnly(input).use { db ->
+          val courses = Courses.group(Offerings.read(db), splits)
+          readOnly(published).use {
+            PublishedIds.missing(it, courses, LegacyMatches.match(legacy, courses))
+          }
+        }
+      check(missing.isEmpty()) {
+        "${missing.size} published offering and course IDs would stop working, such as " +
+          "${missing.first().offeringId}. Run retire to add them to the legacy IDs."
+      }
+    }
     Files.copy(input, output, REPLACE_EXISTING)
     return DriverManager.getConnection("jdbc:sqlite:$output").use { db ->
       db.autoCommit = false
@@ -136,3 +154,7 @@ object Build {
     db.batch("INSERT INTO legacy_ids VALUES (?, ?, ?)", rows.sortedBy { it[0] }) { it }
   }
 }
+
+/** Opens the SQLite database at [path] read-only. */
+internal fun readOnly(path: Path): Connection =
+  DriverManager.getConnection("jdbc:sqlite:file:$path?mode=ro")

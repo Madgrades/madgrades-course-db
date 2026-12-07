@@ -24,3 +24,30 @@ jobs:
           cache: maven
       # verify compiles with warnings as errors, checks formatting and runs the tests.
       - run: ./mvnw -B verify
+
+  # On main, the release workflow builds and checks the database instead.
+  database:
+    name: Build the database
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: ./mvnw -B package -DskipTests
+      # Fails if the change would stop an ID the last release published from working, and shows how
+      # its IDs compare in the job summary.
+      - name: Build the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/build-database.sh "$RUNNER_TEMP/build"
+          { echo '```'; cat "$RUNNER_TEMP/build/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+

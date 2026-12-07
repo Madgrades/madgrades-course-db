@@ -1,7 +1,6 @@
 package com.madgrades.coursedb
 
 import java.nio.file.Path
-import java.sql.DriverManager
 import java.util.concurrent.Callable
 import kotlin.system.exitProcess
 import picocli.CommandLine
@@ -15,7 +14,8 @@ import picocli.CommandLine.Parameters
   mixinStandardHelpOptions = true,
   description = ["Builds the Madgrades database from madgrades-course-data."],
   version = ["1.0.0"],
-  subcommands = [BuildCommand::class, ReportCommand::class, SearchCommand::class],
+  subcommands =
+    [BuildCommand::class, ReportCommand::class, RetireCommand::class, SearchCommand::class],
 )
 class MadgradesCourseDb {
   companion object {
@@ -26,7 +26,7 @@ class MadgradesCourseDb {
   }
 }
 
-/** Options both commands take. */
+/** Options the commands that read course-data take. */
 class Inputs {
   @Option(
     names = ["--database"],
@@ -51,7 +51,14 @@ class BuildCommand : Callable<Int> {
   @Mixin lateinit var inputs: Inputs
 
   @Option(names = ["-o", "--output"], description = ["Default: \${DEFAULT-VALUE}."])
-  var output: Path = Path.of("madgrades.sqlite")
+  var output: Path = Path.of("course-db.sqlite")
+
+  @Option(
+    names = ["--published"],
+    description =
+      ["The last published course-db.sqlite. Fails if any of its IDs would stop working."],
+  )
+  var published: Path? = null
 
   @Option(names = ["--course-synonyms"], description = ["Default: \${DEFAULT-VALUE}."])
   var courseSynonyms: Path = Path.of("config/course_synonyms.textproto")
@@ -68,6 +75,7 @@ class BuildCommand : Callable<Int> {
         Splits.read(inputs.splits),
         Synonyms.read(courseSynonyms),
         Synonyms.read(nicknames),
+        published,
       )
     )
     return 0
@@ -85,10 +93,7 @@ class ReportCommand : Callable<Int> {
 
   override fun call(): Int {
     val splits = Splits.read(inputs.splits)
-    val offerings =
-      DriverManager.getConnection("jdbc:sqlite:file:${inputs.database}?mode=ro").use {
-        Offerings.read(it)
-      }
+    val offerings = readOnly(inputs.database).use { Offerings.read(it) }
     print(
       Report.render(
         Courses.group(offerings, splits),
@@ -96,6 +101,42 @@ class ReportCommand : Callable<Int> {
         splits,
       )
     )
+    return 0
+  }
+}
+
+@Command(
+  name = "retire",
+  mixinStandardHelpOptions = true,
+  description =
+    [
+      "Adds the IDs of the last published database that would stop working to the legacy IDs, " +
+        "so links to them keep working."
+    ],
+)
+class RetireCommand : Callable<Int> {
+  @Mixin lateinit var inputs: Inputs
+
+  @Option(
+    names = ["--published"],
+    required = true,
+    description = ["The last published course-db.sqlite."],
+  )
+  lateinit var published: Path
+
+  override fun call(): Int {
+    val legacy = LegacyOfferings.read(inputs.legacyIds)
+    val courses =
+      Courses.group(
+        readOnly(inputs.database).use { Offerings.read(it) },
+        Splits.read(inputs.splits),
+      )
+    val missing =
+      readOnly(published).use {
+        PublishedIds.missing(it, courses, LegacyMatches.match(legacy, courses))
+      }
+    LegacyOfferings.append(inputs.legacyIds, missing)
+    println("Added ${missing.size} legacy offerings to ${inputs.legacyIds}")
     return 0
   }
 }
@@ -113,7 +154,7 @@ class SearchCommand : Callable<Int> {
   }
 
   @Option(names = ["--database"], description = ["Default: \${DEFAULT-VALUE}."])
-  var database: Path = Path.of("madgrades.sqlite")
+  var database: Path = Path.of("course-db.sqlite")
 
   @Option(names = ["--limit"], description = ["Default: \${DEFAULT-VALUE}."]) var limit: Int = 10
 
@@ -123,7 +164,7 @@ class SearchCommand : Callable<Int> {
   @Parameters(index = "1..*", description = ["The query."]) lateinit var query: List<String>
 
   override fun call(): Int {
-    DriverManager.getConnection("jdbc:sqlite:file:$database?mode=ro").use { db ->
+    readOnly(database).use { db ->
       val search = Search(db)
       val q = query.joinToString(" ")
       val (ids, describe) =
