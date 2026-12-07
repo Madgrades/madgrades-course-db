@@ -25,9 +25,8 @@ A course is its offerings across terms. Listings that share a subject and number
 
 UW–Madison can reuse a course number after 8 years without enrollment ([UW-1064](https://policy.wisc.edu/library/UW-1064)), which merges unrelated courses. E C E 561, for example, was an accelerator physics course until 2008 and a machine learning course from 2022. Rather than guess with a rule, reused numbers are split by corrections:
 
-- `corrections/splits.csv` lists a subject, a number and a term. Offerings of that listing from that term on start a new course.
-- Each correction has a comment saying why, like the extractor's [corrections](https://github.com/Madgrades/madgrades-extractor/blob/main/docs/corrections.md).
-- The file starts empty, so courses group exactly as they do in production until a split is added by hand.
+- `corrections/splits.csv` lists a subject code, a course number, a term and the reason. That listing's offerings from that term on start a new course, along with every subject it's cross-listed with.
+- Splits are added by hand, like the extractor's [corrections](https://github.com/Madgrades/madgrades-extractor/blob/main/docs/corrections.md). The first ones are the clearest cases from an audit of listings that return after 8 or more years: those whose titles before and after the gap have almost nothing in common, and that aren't topics, seminar or clerkship numbers.
 
 A split replaces the IDs of the courses it affects, so it adds them to `legacy_ids/` like any other change.
 
