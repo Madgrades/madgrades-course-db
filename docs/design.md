@@ -1,12 +1,14 @@
 # Design
 
-madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data)'s tables into the database the Madgrades API serves. It owns everything specific to Madgrades: course IDs that never change, courses grouped across terms, and precomputed aggregates and search. Course-data stays a faithful, general dataset.
+madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data)'s tables into the database the Madgrades API serves. It owns everything specific to Madgrades: stable IDs, courses grouped across terms, and precomputed aggregates and search. Course-data stays a faithful, general dataset.
 
 ## Inputs and output
 
 - **Input:** course-data's `tables/`, at a pinned commit.
 - **Output:** `madgrades.sqlite`, built in CI and published as a release. The API opens it read-only, so a data update is a file swap rather than a reload.
-- **State:** the ID registry in `ids/`, committed. It's the only state, and every change to it shows up in a pull request.
+- **Legacy IDs:** `legacy/`, the IDs from production's last seed, committed once and never edited.
+
+The build is deterministic: the same course-data commit always produces the same database.
 
 ## Model
 
@@ -14,7 +16,7 @@ madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/m
 
 A course offering is a course in one term, under all of its cross-listed subjects. course-data's `offerings` already group each term's listings into cross-listed courses. Each group becomes one offering.
 
-An offering's ID is the legacy formula: the name-based UUID (`UUID.nameUUIDFromBytes`) of the term code, course number and sorted subject codes, concatenated. It reproduces all 146,642 offering IDs in production today. 99.2% of production's offerings group the same way in course-data; the rest are mostly listings the new extractor finds that the old one missed.
+An offering's ID is the name-based UUID (`UUID.nameUUIDFromBytes`) of its term code, course number and sorted subject codes, concatenated. It's the formula the old extractor used, so offerings grouped the same way keep their production IDs: 145,482 of 146,642 (99.2%). The rest are grouped differently, mostly topics, research and independent study numbers, and get new IDs.
 
 ### Courses
 
@@ -22,11 +24,17 @@ A course is its offerings across terms. Listings that share a subject and number
 
 ### IDs
 
-Course pages are linked by course ID, so those IDs must never change. The legacy formula derives a course's ID from its first offering, so adding older terms or changing a grouping would change it. Instead, IDs are assigned once and kept in a registry:
+IDs are computed from the data, so there's no registry to keep in sync:
 
-- `ids/courses.csv` maps each course ID to its listings (subject, number, first and last term).
-- It starts from production's current courses, so every existing link keeps working.
-- Each build matches courses to the registry by their listings. A course that matches one entry keeps its ID. A new course gets an ID from the legacy formula and is appended. When one course matches several entries, it keeps the ID with the most offerings, and the others become aliases that the API redirects.
+- An offering's ID is the formula above.
+- A course's ID is the old extractor's formula: the name-based UUID of [`Objects.hash`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Objects.html#hash(java.lang.Object...)) of its number and its first offering's ID. Adding new terms never changes a course's first offering, so its ID stays the same. Only a change to how earlier terms are grouped, or adding older terms, gives a course a new ID.
+
+Course-data covers more terms than production, so most courses' first offering, and so their ID, differs from production's. Links to production's IDs keep working through legacy IDs:
+
+- `legacy/offerings.csv` lists each production offering: its ID, its course's ID, term, number and subjects. It's extracted once from production's last seed and never changes.
+- Each build matches every legacy offering to the new offering in the same term with the same number that shares the most subjects, and each legacy course to the new course that most of its offerings matched.
+- A `legacy_ids` table maps each legacy ID to the current course or offering ID. Several legacy IDs can map to one current ID, where course-data merges what production kept apart.
+- The API accepts a legacy ID wherever it accepts an ID, and the site redirects legacy URLs to the current ones.
 
 Instructors keep their employee ID as an integer, and subjects their code, as today.
 
@@ -36,7 +44,7 @@ Instructors keep their employee ID as an integer, and subjects their code, as to
 
 ## Code
 
-Kotlin with the same tooling as madgrades-extractor: Maven, ktfmt, Truth and a 90% coverage floor. Tests pin the legacy ID formulas against production's IDs, and golden tests cover the grouping rules.
+Kotlin with the same tooling as madgrades-extractor: Maven, ktfmt, Truth and a 90% coverage floor. Tests pin the ID formulas against production's IDs, and golden tests cover the grouping rules and legacy matching.
 
 ## Plan
 
@@ -44,8 +52,8 @@ Each step is one pull request:
 
 1. This design.
 2. Build tooling, and the legacy ID formulas with tests.
-3. The registry, seeded from production's courses.
-4. Offerings, courses and ID assignment, with a report of how the result differs from production.
+3. `legacy/offerings.csv`, from production's last seed.
+4. Offerings, courses, IDs and legacy matching, with a report of how the result differs from production.
 5. The remaining tables.
 6. Aggregates and search.
 7. CI that builds and publishes `madgrades.sqlite`.
