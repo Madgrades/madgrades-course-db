@@ -27,7 +27,7 @@ UW–Madison can reuse a course number after 8 years without enrollment ([UW-106
 
 - `corrections/splits.csv` lists a subject, a number and a term. Offerings of that listing from that term on start a new course.
 - Each correction has a comment saying why, like the extractor's [corrections](https://github.com/Madgrades/madgrades-extractor/blob/main/docs/corrections.md).
-- The diff report lists candidates, listings that come back after 8 or more years under a different title, to review. Of the 1,208 listings in course-data with such a gap, 777 keep their title, so a gap alone isn't evidence.
+- The file starts empty, so courses group exactly as they do in production until a split is added by hand.
 
 A split replaces the IDs of the courses it affects, so it adds them to `legacy_ids/` like any other change.
 
