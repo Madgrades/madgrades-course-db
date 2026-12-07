@@ -56,8 +56,8 @@ object SearchIndex {
       titles.getOrPut(r.getString(1)) { sortedSetOf() }.add(r.getString(2))
     }
     db.batch("INSERT INTO course_search VALUES (?, ?, ?, ?, ?)", numbers.keys.toList()) { id ->
-      val subjectText = subjects[id].orEmpty().joinToString(" ")
-      val titleText = titles[id].orEmpty().joinToString(" ")
+      val subjectText = distinctWords(subjects[id].orEmpty())
+      val titleText = distinctWords(titles[id].orEmpty())
       listOf(id, numbers[id], subjectText, titleText, synonyms.aliases("$subjectText $titleText"))
     }
   }
@@ -96,6 +96,13 @@ object SearchIndex {
     listOfNotNull(abbreviation, abbreviation?.let(::compact), name, name?.let(::initials)).filter {
       it.isNotBlank()
     }
+
+  /**
+   * The words of [texts], each once, so a course renamed several times doesn't rank higher for the
+   * words its titles share.
+   */
+  private fun distinctWords(texts: Collection<String>) =
+    texts.flatMap(::words).distinct().joinToString(" ")
 
   private fun compact(abbreviation: String) =
     if (' ' in abbreviation) abbreviation.filter { it.isLetterOrDigit() } else ""

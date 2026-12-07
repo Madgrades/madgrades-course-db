@@ -86,9 +86,9 @@ class Search(private val db: Connection) {
 
     /**
      * How much popularity boosts a match: a course with 10,000 graded students ranks as if it
-     * matched about 50% better than one with none.
+     * matched about twice as well as one with none.
      */
-    private const val POPULARITY = 0.05
+    private const val POPULARITY = 0.1
 
     // A match in a course's number counts most, then in its subjects, then its titles. Synonyms
     // count least, so "Calculus 2" ranks above "Calculus II" for "calculus 2".

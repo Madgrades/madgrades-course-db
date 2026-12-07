@@ -98,6 +98,19 @@ class SearchTest {
   }
 
   @Test
+  fun `counts a word once however many of a course's titles have it`() {
+    input.offerings(
+      "1222,600,211,1,Calculus,600-211,",
+      "1224,600,211,1,Survey of Calculus,600-211,",
+      "1232,600,211,1,Survey of Calculus 1,600-211,",
+      "1222,600,222,1,Calculus II,600-222,",
+    )
+    val search = search()
+
+    assertThat(titles(search.courses("calculus ii")).first()).isEqualTo("Calculus II")
+  }
+
+  @Test
   fun `ranks courses that more students took higher among equal matches`() {
     input
       .offerings("1222,448,101,1,World History,448-101,", "1222,448,102,1,World History,448-102,")
