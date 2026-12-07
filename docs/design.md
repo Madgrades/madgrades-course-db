@@ -4,7 +4,7 @@ madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/m
 
 ## Inputs and output
 
-- **Input:** course-data's `tables/`, at a pinned commit.
+- **Input:** course-data's `madgrades.sqlite`, as madgrades-extractor's `export` writes it from course-data's tables at a pinned commit. Its tables are typed and indexed, so course-db doesn't redefine them.
 - **Output:** `madgrades.sqlite`, built in CI and published as a release. The API opens it read-only, so a data update is a file swap rather than a reload.
 - **Corrections:** `corrections/`, the cases the data can't decide, such as reused course numbers.
 - **Legacy IDs:** `legacy_ids/`, every ID that was published and later replaced. Rows are only ever added.
@@ -49,7 +49,13 @@ Instructors keep their employee ID as an integer, and subjects their code, as to
 
 ### Tables
 
-`madgrades.sqlite` has the API's tables: subjects, instructors, courses, course offerings and their subjects, sections with their schedules and rooms, teachings, grade distributions, and the aggregates the explore pages use.
+`madgrades.sqlite` is course-data's database, unchanged, plus Madgrades' own tables and links:
+
+- `courses` and `course_offerings`, with their IDs and titles. A course is titled by its latest offering with a title.
+- A `course_offering_id` on course-data's `offerings` rows, which `sections`, `meetings` and `teachings` join through their term, subject, number and offer.
+- A `course_offering_id` on `grades` rows. Grade reports have no offer number, so a grade row links through its subject and number, or, when that subject and number is in several offerings in its term, through its section's offer number. The few grade rows neither decides stay unlinked: 21 of 556,041.
+- `legacy_ids`, mapping each replaced course and course offering ID to its current one.
+- Later, the aggregates the explore pages use, and the search index.
 
 
 ### Search

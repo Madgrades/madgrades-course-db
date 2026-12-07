@@ -1,0 +1,138 @@
+package com.madgrades.coursedb
+
+import com.google.common.truth.Truth.assertThat
+import java.nio.file.Path
+import java.util.UUID
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class BuildTest {
+  @TempDir lateinit var dir: Path
+
+  private val input by lazy { CourseDataDb(dir.resolve("course-data.sqlite")) }
+  private val output by lazy { dir.resolve("madgrades.sqlite") }
+
+  private fun build(legacy: List<LegacyOffering> = emptyList(), splits: List<Split> = emptyList()) =
+    Build.run(input.path, output, legacy, splits)
+
+  private fun query(sql: String) = CourseDataDb.open(output).use { rows(it, sql) }
+
+  private val ml = offering(1222, 561, "266", "320")
+  private val physChem = offering(1222, 561, "224")
+
+  @Test
+  fun `writes courses and course offerings`() {
+    input.offerings(
+      "1084,320,561,,Charged Particl Acceleratrs,320-561,",
+      "1222,266,561,2,Prob& InfoTheory in Mach Learn,320-561,offer_numbers",
+      "1222,320,561,1,Prob& InfoTheory in Mach Learn,320-561,offer_numbers",
+    )
+    build(splits = listOf(Split(Listing("320", 561), 1222, "reused")))
+
+    assertThat(query("SELECT course_number, title FROM courses ORDER BY title"))
+      .containsExactly(
+        listOf("561", "Charged Particl Acceleratrs"),
+        listOf("561", "Prob& InfoTheory in Mach Learn"),
+      )
+      .inOrder()
+    assertThat(
+        query(
+          "SELECT course_offering_id, term_code, title FROM course_offerings WHERE term_code = 1222"
+        )
+      )
+      .containsExactly(listOf("${ml.id}", "1222", "Prob& InfoTheory in Mach Learn"))
+  }
+
+  @Test
+  fun `titles a course by its latest offering with a title`() {
+    input.offerings("1222,320,561,1,Old Title,320-561,", "1224,320,561,1,,320-561,")
+    build()
+
+    assertThat(query("SELECT title FROM courses")).containsExactly(listOf("Old Title"))
+  }
+
+  @Test
+  fun `links course-data's offerings, including those without offer numbers`() {
+    input.offerings(
+      "1084,320,561,,Accel,320-561,",
+      "1222,266,561,2,ML,320-561,",
+      "1222,320,561,1,ML,320-561,",
+    )
+    build()
+
+    assertThat(
+        query(
+          "SELECT subject_code, term_code, course_offering_id FROM offerings ORDER BY term_code, subject_code"
+        )
+      )
+      .containsExactly(
+        listOf("320", "1084", "${offering(1084, 561, "320").id}"),
+        listOf("266", "1222", "${ml.id}"),
+        listOf("320", "1222", "${ml.id}"),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `links grades by subject and number, or by section when that's ambiguous`() {
+    input
+      .offerings(
+        "1222,266,561,2,ML,320-561,",
+        "1222,320,561,1,ML,320-561,",
+        "1222,224,561,1,Phys Chem,224-561,",
+      )
+      .offerings("1222,224,561,2,Topics,600-561,", "1222,600,561,1,Topics,600-561,")
+      .sections("1222,224,561,1,A1,LEC,001", "1222,224,561,2,A1,LEC,002")
+      .grades(
+        "1222,266,561,001,35",
+        "1222,224,561,001,20",
+        "1222,224,561,002,5",
+        "1222,224,561,003,1",
+      )
+    val report = build()
+
+    assertThat(
+        query(
+          "SELECT subject_code, section, course_offering_id FROM grades ORDER BY subject_code, section"
+        )
+      )
+      .containsExactly(
+        listOf("224", "001", "${physChem.id}"),
+        listOf("224", "002", "${offering(1222, 561, "224", "600").id}"),
+        listOf("224", "003", null),
+        listOf("266", "001", "${ml.id}"),
+      )
+      .inOrder()
+    assertThat(report).endsWith("Grades without a course offering: 1\n")
+  }
+
+  @Test
+  fun `writes replaced IDs as legacy IDs`() {
+    input.offerings("1222,266,561,2,ML,320-561,", "1222,320,561,1,ML,320-561,")
+    val old =
+      LegacyOffering(
+        1222,
+        561,
+        listOf("320"),
+        LegacyIds.offering(1222, 561, listOf("320")),
+        UUID(0, 1),
+      )
+    build(legacy = listOf(old))
+
+    val course = query("SELECT course_id FROM courses").single().single()
+    assertThat(query("SELECT legacy_id, kind, id FROM legacy_ids ORDER BY kind"))
+      .containsExactly(
+        listOf("${UUID(0, 1)}", "course", course),
+        listOf("${old.offeringId}", "course_offering", "${ml.id}"),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `keeps course-data's tables`() {
+    input.offerings("1222,320,561,1,ML,320-561,").sections("1222,320,561,1,A1,LEC,001")
+    build()
+
+    assertThat(query("SELECT section FROM sections")).containsExactly(listOf("001"))
+  }
+}
