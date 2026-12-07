@@ -1,0 +1,144 @@
+package com.madgrades.coursedb
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.sql.Connection
+
+/**
+ * Full-text search tables for courses, subjects and instructors, which [Search] queries. Each is an
+ * FTS5 table whose `aliases` column holds the synonyms of the words in its other columns, so a
+ * query for "ii" finds "Calculus 2" and one for "jim" finds "James" without expanding the query.
+ */
+object SearchIndex {
+  /** The tokenizer every search table uses, which [Search] splits queries like. */
+  const val TOKENIZER = "unicode61 remove_diacritics 2"
+
+  /**
+   * Writes the search tables. [courseSynonyms] expand course titles and subject names, [nicknames]
+   * expand instructor names.
+   */
+  fun write(db: Connection, courseSynonyms: Synonyms, nicknames: Synonyms) {
+    db.createStatement().use { s ->
+      s.execute(
+        "CREATE VIRTUAL TABLE course_search USING fts5(course_id UNINDEXED, number, subjects, " +
+          "titles, aliases, tokenize = '$TOKENIZER')"
+      )
+      s.execute(
+        "CREATE VIRTUAL TABLE subject_search USING fts5(subject_code UNINDEXED, abbreviation, " +
+          "name, aliases, tokenize = '$TOKENIZER')"
+      )
+      s.execute(
+        "CREATE VIRTUAL TABLE instructor_search USING fts5(instructor_id UNINDEXED, name, " +
+          "aliases, tokenize = '$TOKENIZER')"
+      )
+    }
+    writeCourses(db, courseSynonyms)
+    writeSubjects(db, courseSynonyms)
+    writeInstructors(db, nicknames)
+  }
+
+  private fun writeCourses(db: Connection, synonyms: Synonyms) {
+    val subjects = HashMap<String, MutableSet<String>>()
+    val titles = HashMap<String, MutableSet<String>>()
+    val numbers = sortedMapOf<String, String>()
+    db.query("SELECT course_id, course_number FROM courses") {
+      numbers[it.getString(1)] = it.getString(2)
+    }
+    db.query(
+      "SELECT DISTINCT co.course_id, s.abbreviation, s.name FROM course_offerings co " +
+        "JOIN offerings o USING (course_offering_id) JOIN subjects s USING (subject_code)"
+    ) { r ->
+      subjects
+        .getOrPut(r.getString(1)) { sortedSetOf() }
+        .addAll(subjectWords(r.getString(2), r.getString(3)))
+    }
+    db.query("SELECT DISTINCT course_id, title FROM course_offerings WHERE title != ''") { r ->
+      titles.getOrPut(r.getString(1)) { sortedSetOf() }.add(r.getString(2))
+    }
+    db.batch("INSERT INTO course_search VALUES (?, ?, ?, ?, ?)", numbers.keys.toList()) { id ->
+      val subjectText = distinctWords(subjects[id].orEmpty())
+      val titleText = distinctWords(titles[id].orEmpty())
+      listOf(id, numbers[id], subjectText, titleText, synonyms.aliases("$subjectText $titleText"))
+    }
+  }
+
+  private fun writeSubjects(db: Connection, synonyms: Synonyms) {
+    val rows = mutableListOf<List<String>>()
+    db.query("SELECT subject_code, abbreviation, name FROM subjects ORDER BY subject_code") { r ->
+      val abbreviation = r.getString(2).orEmpty()
+      val name = r.getString(3).orEmpty()
+      rows.add(
+        listOf(
+          r.getString(1),
+          "$abbreviation ${compact(abbreviation)}",
+          name,
+          synonyms.aliases(name) + " " + initials(name),
+        )
+      )
+    }
+    db.batch("INSERT INTO subject_search VALUES (?, ?, ?, ?)", rows) { it }
+  }
+
+  private fun writeInstructors(db: Connection, nicknames: Synonyms) {
+    val rows = mutableListOf<List<String>>()
+    db.query("SELECT instructor_id, name FROM instructors ORDER BY instructor_id") { r ->
+      val name = r.getString(2).orEmpty()
+      rows.add(listOf(r.getString(1), name, nicknames.aliases(name)))
+    }
+    db.batch("INSERT INTO instructor_search VALUES (?, ?, ?)", rows) { it }
+  }
+
+  /**
+   * The words a subject is searched by: its abbreviation, also without spaces ("COMP SCI" and
+   * "compsci"), its name, and its name's initials ("cs" for Computer Sciences).
+   */
+  private fun subjectWords(abbreviation: String?, name: String?): List<String> =
+    listOfNotNull(abbreviation, abbreviation?.let(::compact), name, name?.let(::initials)).filter {
+      it.isNotBlank()
+    }
+
+  /**
+   * The words of [texts], each once, so a course renamed several times doesn't rank higher for the
+   * words its titles share.
+   */
+  private fun distinctWords(texts: Collection<String>) =
+    texts.flatMap(::words).distinct().joinToString(" ")
+
+  private fun compact(abbreviation: String) =
+    if (' ' in abbreviation) abbreviation.filter { it.isLetterOrDigit() } else ""
+
+  private fun initials(name: String) =
+    words(name).filter { it != "and" && it != "of" }.joinToString("") { it.take(1) }
+}
+
+/**
+ * Groups of words that mean the same, such as "ii, 2, two, second", one group per line of a file
+ * without a header. A word in several groups has the words of all of them as synonyms.
+ */
+class Synonyms(groups: List<List<String>>) {
+  private val synonyms: Map<String, Set<String>> =
+    buildMap<String, MutableSet<String>> {
+      for (group in groups.map { g -> g.map { it.trim().lowercase() } }) {
+        for (word in group) getOrPut(word) { sortedSetOf() }.addAll(group - word)
+      }
+    }
+
+  /** The synonyms of [text]'s words that aren't in it, space-separated. */
+  fun aliases(text: String): String {
+    val words = words(text).toSet()
+    return words
+      .flatMap { synonyms[it].orEmpty() }
+      .filter { it !in words }
+      .distinct()
+      .joinToString(" ")
+  }
+
+  companion object {
+    fun read(path: Path) =
+      Synonyms(Files.readAllLines(path).filter { it.isNotBlank() }.map { it.split(',') })
+  }
+}
+
+/** [text]'s words as [SearchIndex.TOKENIZER] splits them, lowercase. */
+internal fun words(text: String): List<String> =
+  text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }

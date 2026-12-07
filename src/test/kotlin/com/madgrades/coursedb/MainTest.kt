@@ -67,4 +67,13 @@ class MainTest {
       .isEqualTo(summary + "Grades without a course offering: 0\n")
     assertThat(Files.exists(output)).isTrue()
   }
+
+  @Test
+  fun `search prints the top results with their names`() {
+    val output = dir.resolve("madgrades.sqlite")
+    run("build", *inputs, "-o", "$output")
+
+    assertThat(run("search", "--database", "$output", "courses", "ml")).endsWith("\t320 561 ML\n")
+    assertThat(run("search", "--database", "$output", "instructors", "nobody")).isEmpty()
+  }
 }

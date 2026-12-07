@@ -9,11 +9,19 @@ import java.util.UUID
 
 /**
  * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs
- * and [Aggregates], and a `course_offering_id` on course-data's `offerings` and `grades` rows.
+ * [Aggregates] and a [SearchIndex], and a `course_offering_id` on course-data's `offerings` and
+ * `grades` rows.
  */
 object Build {
   /** Builds [output] from course-data's database at [input], returning a report. */
-  fun run(input: Path, output: Path, legacy: List<LegacyOffering>, splits: List<Split>): String {
+  fun run(
+    input: Path,
+    output: Path,
+    legacy: List<LegacyOffering>,
+    splits: List<Split>,
+    courseSynonyms: Synonyms = Synonyms(emptyList()),
+    nicknames: Synonyms = Synonyms(emptyList()),
+  ): String {
     Files.copy(input, output, REPLACE_EXISTING)
     return DriverManager.getConnection("jdbc:sqlite:$output").use { db ->
       db.autoCommit = false
@@ -24,6 +32,7 @@ object Build {
       val unlinked = linkGrades(db, courses)
       writeLegacyIds(db, match)
       Aggregates.write(db)
+      SearchIndex.write(db, courseSynonyms, nicknames)
       db.commit()
       db.autoCommit = true
       db.execute("VACUUM")
@@ -127,18 +136,3 @@ object Build {
     db.batch("INSERT INTO legacy_ids VALUES (?, ?, ?)", rows.sortedBy { it[0] }) { it }
   }
 }
-
-private fun Connection.execute(vararg sql: String) =
-  createStatement().use { s -> sql.forEach { s.execute(it) } }
-
-private fun Connection.query(sql: String, row: (java.sql.ResultSet) -> Unit) =
-  createStatement().use { s -> s.executeQuery(sql).use { r -> while (r.next()) row(r) } }
-
-private fun <T> Connection.batch(sql: String, items: List<T>, values: (T) -> List<Any?>) =
-  prepareStatement(sql).use { s ->
-    for (item in items) {
-      values(item).forEachIndexed { i, v -> s.setObject(i + 1, v) }
-      s.addBatch()
-    }
-    s.executeBatch()
-  }
