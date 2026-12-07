@@ -20,7 +20,9 @@ An offering's ID is the name-based UUID (`UUID.nameUUIDFromBytes`) of its term c
 
 ### Courses
 
-A course is its offerings across terms. Listings that share a subject and number in different terms belong to the same course, as before, with one change: a listing that reappears after 8 or more years without being offered starts a new course. UW–Madison only reuses a course number after 8 years without enrollment ([UW-1064](https://policy.wisc.edu/library/UW-1064)). This fixes reused numbers being merged, such as E C E 561, which was an accelerator physics course until 2008 and a machine learning course from 2022.
+A course is its offerings across terms. Listings that share a subject and number in different terms belong to the same course, as before, with one change: a listing that reappears after 8 or more years without being offered, under a different title, starts a new course. UW–Madison only reuses a course number after 8 years without enrollment ([UW-1064](https://policy.wisc.edu/library/UW-1064)). This fixes reused numbers being merged, such as E C E 561, which was an accelerator physics course until 2008 and a machine learning course from 2022.
+
+The gap alone isn't enough: of the 1,208 listings in course-data with a gap of 8 or more years, 777 have the same title on both sides, courses that went unoffered and came back. Titles are compared ignoring case and punctuation, and a missing title never starts a new course. The diff report lists every split for review.
 
 ### IDs
 
