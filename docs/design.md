@@ -49,7 +49,20 @@ Instructors keep their employee ID as an integer, and subjects their code, as to
 
 ### Tables
 
-`madgrades.sqlite` has the API's tables: subjects, instructors, courses, course offerings and their subjects, sections with their schedules and rooms, teachings, grade distributions, and the aggregates the explore pages use. A full-text index, with the API's course synonyms and instructor nicknames, replaces Elasticsearch.
+`madgrades.sqlite` has the API's tables: subjects, instructors, courses, course offerings and their subjects, sections with their schedules and rooms, teachings, grade distributions, and the aggregates the explore pages use.
+
+
+### Search
+
+The API searches courses, subjects and instructors with Elasticsearch, through Searchkick. Course names, subject names and course numbers match anywhere inside a word, results rank by relevance, the API's 78 course synonyms (such as "ii" for "2") and 1,431 instructor nicknames expand queries, and typos are tolerated when a query finds fewer than 5 results.
+
+SQLite's [FTS5](https://www.sqlite.org/fts5.html) covers the same ground at Madgrades' size, about 14,000 courses:
+
+- The trigram tokenizer matches inside words, and ranks with BM25.
+- Synonyms and nicknames go into the indexed text, so queries need no expansion.
+- FTS5 has no typo tolerance. When a query finds fewer than 5 results, the API retries it against the index's vocabulary by edit distance, which is small enough to scan.
+
+Step 6 checks this against Elasticsearch: a set of real queries, such as "cs 300", "math340", "machine learning" and misspelled names, must return the same top results from both.
 
 ## Code
 
@@ -64,7 +77,7 @@ Each step is one pull request:
 3. `legacy_ids/offerings.csv`, starting with production's last seed.
 4. Offerings, courses, IDs, legacy matching and corrections, with a report of how the result differs from production.
 5. The remaining tables.
-6. Aggregates and search.
+6. Aggregates and search, checked against Elasticsearch's results.
 7. CI that builds and publishes `madgrades.sqlite`, and checks that no published ID goes missing.
 
 Serving it is a separate change to the API.
