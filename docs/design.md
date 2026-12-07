@@ -34,7 +34,7 @@ Course-data covers more terms than production, so most courses' first offering, 
 - `legacy/offerings.csv` lists each production offering: its ID, its course's ID, term, number and subjects. It's extracted once from production's last seed and never changes.
 - Each build matches every legacy offering to the new offering in the same term with the same number that shares the most subjects, and each legacy course to the new course that most of its offerings matched.
 - A `legacy_ids` table maps each legacy ID to the current course or offering ID. Several legacy IDs can map to one current ID, where course-data merges what production kept apart.
-- The API accepts a legacy ID wherever it accepts an ID, and the site redirects legacy URLs to the current ones.
+- The API accepts a legacy ID wherever it accepts an ID, and lists a course's or offering's legacy IDs in a `legacy_ids` field. The site redirects legacy URLs to the current ones.
 
 Instructors keep their employee ID as an integer, and subjects their code, as today.
 
