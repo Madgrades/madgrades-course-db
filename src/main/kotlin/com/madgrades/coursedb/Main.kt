@@ -39,7 +39,7 @@ class Inputs {
   var legacyIds: Path = Path.of("legacy_ids/offerings.csv")
 
   @Option(names = ["--splits"], description = ["Default: \${DEFAULT-VALUE}."])
-  var splits: Path = Path.of("corrections/splits.csv")
+  var splits: Path = Path.of("config/splits.textproto")
 }
 
 @Command(
@@ -54,10 +54,10 @@ class BuildCommand : Callable<Int> {
   var output: Path = Path.of("madgrades.sqlite")
 
   @Option(names = ["--course-synonyms"], description = ["Default: \${DEFAULT-VALUE}."])
-  var courseSynonyms: Path = Path.of("search/course_synonyms.csv")
+  var courseSynonyms: Path = Path.of("config/course_synonyms.textproto")
 
   @Option(names = ["--nicknames"], description = ["Default: \${DEFAULT-VALUE}."])
-  var nicknames: Path = Path.of("search/nicknames.csv")
+  var nicknames: Path = Path.of("config/nicknames.textproto")
 
   override fun call(): Int {
     print(
