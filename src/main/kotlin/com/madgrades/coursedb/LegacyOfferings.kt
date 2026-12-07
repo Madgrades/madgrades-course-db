@@ -2,6 +2,7 @@ package com.madgrades.coursedb
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.UUID
 
 /** An offering whose ID was published and later replaced, from `legacy_ids/offerings.csv`. */
@@ -31,5 +32,16 @@ object LegacyOfferings {
         courseId = UUID.fromString(fields[4]),
       )
     }
+  }
+
+  /** Appends [offerings] to a legacy offerings file. */
+  fun append(path: Path, offerings: List<LegacyOffering>) {
+    Files.write(
+      path,
+      offerings.map {
+        "${it.termCode},${it.courseNumber},${it.subjectCodes.joinToString(" ")},${it.offeringId},${it.courseId}"
+      },
+      StandardOpenOption.APPEND,
+    )
   }
 }

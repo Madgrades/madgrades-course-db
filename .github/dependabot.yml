@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # A new course-data commit; the PR's database build shows how its IDs change.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

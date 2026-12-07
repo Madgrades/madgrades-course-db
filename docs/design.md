@@ -4,8 +4,8 @@ madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/m
 
 ## Inputs and output
 
-- **Input:** course-data's `madgrades.sqlite`, as madgrades-extractor's `export` writes it from course-data's tables at a pinned commit. Its tables are typed and indexed, so course-db doesn't redefine them.
-- **Output:** `madgrades.sqlite`, built in CI and published as a release. The API opens it read-only, so a data update is a file swap rather than a reload.
+- **Input:** course-data's `course-data.sqlite`, as madgrades-extractor's `export` writes it from course-data's tables. Course-data is a git submodule, pinned to a commit. Its tables are typed and indexed, so course-db doesn't redefine them.
+- **Output:** `course-db.sqlite`, built in CI from each commit to main and published as a gzipped release asset. The API opens it read-only, so a data update is a file swap rather than a reload.
 - **Config:** `config/`, hand-edited textproto: the cases the data can't decide, such as reused course numbers, and search's synonyms.
 - **Legacy IDs:** `legacy_ids/`, every ID that was published and later replaced. Rows are only ever added.
 
@@ -40,7 +40,7 @@ IDs are computed from the data, so there's no registry to keep in sync:
 Fixes to the data or the grouping, and adding earlier terms, replace IDs. Links to any ID that was ever published keep working through legacy IDs:
 
 - `legacy_ids/offerings.csv` lists each replaced offering: its ID, its course's ID, term, number and subjects. It only grows.
-- A build fails if an ID from the last published database is missing from both the new one and `legacy_ids/`. The `retire` command appends those IDs, so every change that replaces IDs shows them in its pull request.
+- A build fails if an offering or course ID from the last published database is neither current nor a legacy ID. The `retire` command appends the offerings that keep them working to `legacy_ids/`, so every change that replaces IDs shows them in its pull request.
 - Each build matches every legacy offering to the current offering in the same term with the same number that shares the most subjects, and each legacy course to the current course that most of its offerings matched. Matching against the current data, rather than chaining old to newer IDs, means a legacy ID never points to an ID that has itself been replaced.
 - A `legacy_ids` table maps each legacy ID to its current course or offering ID. Several legacy IDs can map to one current ID.
 - The API accepts a legacy ID wherever it accepts an ID, and lists a course's or offering's legacy IDs in a `legacy_ids` field. The site redirects legacy URLs to the current ones.
@@ -49,7 +49,7 @@ Instructors are identified by their employee ID, and subjects by their code.
 
 ### Tables
 
-`madgrades.sqlite` is course-data's database, unchanged, plus Madgrades' own tables and links:
+`course-db.sqlite` is course-data's database, unchanged, plus Madgrades' own tables and links:
 
 - `courses` and `course_offerings`, with their IDs and titles. A course is titled by its latest offering with a title.
 - A `course_offering_id` on course-data's `offerings` rows, which `sections`, `meetings` and `teachings` join through their term, subject, number and offer.

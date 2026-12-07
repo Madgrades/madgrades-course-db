@@ -1,0 +1,45 @@
+name: Release
+
+# Builds course-db.sqlite from the pinned course-data and publishes it as a release when main
+# changes. The build fails if an ID the last release published would stop working.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish the database
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: ./mvnw -B package
+      - name: Build the database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/build-database.sh "$RUNNER_TEMP/build"
+      - name: Publish a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="db-$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}"
+          gzip -9 "$RUNNER_TEMP/build/course-db.sqlite"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$tag" --notes-file "$RUNNER_TEMP/build/report.txt" --latest \
+            "$RUNNER_TEMP/build/course-db.sqlite.gz"
