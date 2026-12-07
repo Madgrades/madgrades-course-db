@@ -8,8 +8,8 @@ import java.sql.DriverManager
 import java.util.UUID
 
 /**
- * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings and legacy
- * IDs, and a `course_offering_id` on course-data's `offerings` and `grades` rows.
+ * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs
+ * and [Aggregates], and a `course_offering_id` on course-data's `offerings` and `grades` rows.
  */
 object Build {
   /** Builds [output] from course-data's database at [input], returning a report. */
@@ -23,6 +23,7 @@ object Build {
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
       writeLegacyIds(db, match)
+      Aggregates.write(db)
       db.commit()
       db.autoCommit = true
       db.execute("VACUUM")
