@@ -16,12 +16,15 @@ This compiles with warnings as errors, checks formatting, and runs the tests wit
 
 Tests use JUnit and [Truth](https://truth.dev), one behavior per test, named in plain words.
 
-To see how a build's IDs compare with the legacy ones, against a checkout of [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data):
+To build the database, export course-data's database from a checkout of [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data) with its pinned extractor, then build from it:
 
 ```bash
+(cd ../madgrades-course-data && docker compose run --rm -u "$(id -u):$(id -g)" -v "$PWD/../madgrades-course-db/target/course-data:/out" extractor export -o /out tables)
 ./mvnw package -DskipTests
-java -jar target/madgrades-course-db.jar report --tables ../madgrades-course-data/tables
+java -jar target/madgrades-course-db.jar build --database target/course-data/madgrades.sqlite -o target/madgrades.sqlite
 ```
+
+`build` prints how the IDs compare with the legacy ones. `report` prints the same without writing a database.
 
 ## Corrections
 

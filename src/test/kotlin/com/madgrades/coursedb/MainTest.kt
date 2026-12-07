@@ -5,22 +5,22 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import picocli.CommandLine
 
 class MainTest {
+  @TempDir lateinit var dir: Path
+  private lateinit var inputs: Array<String>
 
-  @Test
-  fun `report summarizes IDs against the legacy ones`(@TempDir dir: Path) {
-    val tables =
-      writeOfferings(
-        dir.resolve("tables"),
-        "1222,320,561,1,ML,320-561,",
-        "1084,320,561,1,Accel,320-561,",
-      )
-    val legacy = dir.resolve("legacy.csv")
+  @BeforeEach
+  fun writeInputs() {
+    val db =
+      CourseDataDb(dir.resolve("course-data.sqlite"))
+        .offerings("1222,320,561,1,ML,320-561,", "1084,320,561,1,Accel,320-561,")
     val first = offering(1084, 561, "320")
+    val legacy = dir.resolve("legacy.csv")
     Files.writeString(
       legacy,
       "term_code,course_number,subject_codes,offering_id,course_id\n" +
@@ -28,38 +28,43 @@ class MainTest {
     )
     val splits = dir.resolve("splits.csv")
     Files.writeString(splits, "subject_code,course_number,term_code,reason\n320,561,1222,reused\n")
+    inputs = arrayOf("--database", "${db.path}", "--legacy-ids", "$legacy", "--splits", "$splits")
+  }
 
+  private fun run(vararg args: String): String {
     val out = ByteArrayOutputStream()
     val stdout = System.out
     System.setOut(PrintStream(out))
-    val code =
-      try {
-        CommandLine(MadgradesCourseDb())
-          .execute(
-            "report",
-            "--tables",
-            "$tables",
-            "--legacy-ids",
-            "$legacy",
-            "--splits",
-            "$splits",
-          )
-      } finally {
-        System.setOut(stdout)
-      }
+    try {
+      assertThat(CommandLine(MadgradesCourseDb()).execute(*args)).isEqualTo(0)
+    } finally {
+      System.setOut(stdout)
+    }
+    return out.toString()
+  }
 
-    assertThat(code).isEqualTo(0)
-    assertThat(out.toString())
-      .isEqualTo(
-        """
-        Offerings: 2, 1 with a legacy ID
-        Courses: 2, 1 with a legacy ID
-        Legacy offerings: 1, 0 replaced, 0 with no current offering
-        Legacy courses: 1, 0 replaced
-        Splits: 1, across 2 courses
+  private val summary =
+    """
+    Offerings: 2, 1 with a legacy ID
+    Courses: 2, 1 with a legacy ID
+    Legacy offerings: 1, 0 replaced, 0 with no current offering
+    Legacy courses: 1, 0 replaced
+    Splits: 1, across 2 courses
 
-        """
-          .trimIndent()
-      )
+    """
+      .trimIndent()
+
+  @Test
+  fun `report summarizes IDs against the legacy ones`() {
+    assertThat(run("report", *inputs)).isEqualTo(summary)
+  }
+
+  @Test
+  fun `build writes the database and reports on it`() {
+    val output = dir.resolve("madgrades.sqlite")
+
+    assertThat(run("build", *inputs, "-o", "$output"))
+      .isEqualTo(summary + "Grades without a course offering: 0\n")
+    assertThat(Files.exists(output)).isTrue()
   }
 }
