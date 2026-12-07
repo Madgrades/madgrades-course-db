@@ -21,8 +21,13 @@ internal class CourseDataDb(val path: Path) {
             "offer INTEGER, session TEXT, component TEXT, section TEXT)"
         )
         s.execute(
+          "CREATE TABLE teachings (term_code INTEGER, subject_code TEXT, course_number TEXT, " +
+            "offer INTEGER, session TEXT, component TEXT, section TEXT, instructor_id TEXT)"
+        )
+        s.execute(
           "CREATE TABLE grades (term_code INTEGER, subject_code TEXT, course_number TEXT, " +
-            "section TEXT, num_grades INTEGER)"
+            "section TEXT, a_count INTEGER, ab_count INTEGER, b_count INTEGER, bc_count INTEGER, " +
+            "c_count INTEGER, d_count INTEGER, f_count INTEGER)"
         )
       }
     }
@@ -32,7 +37,10 @@ internal class CourseDataDb(val path: Path) {
 
   fun sections(vararg rows: String) = insert("sections", 7, rows)
 
-  fun grades(vararg rows: String) = insert("grades", 5, rows)
+  fun teachings(vararg rows: String) = insert("teachings", 8, rows)
+
+  /** Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts. */
+  fun grades(vararg rows: String) = insert("grades", 11, rows)
 
   fun connect(): Connection = open(path)
 

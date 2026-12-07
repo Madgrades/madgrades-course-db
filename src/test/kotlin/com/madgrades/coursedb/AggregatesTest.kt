@@ -1,0 +1,72 @@
+package com.madgrades.coursedb
+
+import com.google.common.truth.Truth.assertThat
+import java.nio.file.Path
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class AggregatesTest {
+  @TempDir lateinit var dir: Path
+  private lateinit var output: Path
+
+  @BeforeEach
+  fun build() {
+    val input =
+      CourseDataDb(dir.resolve("course-data.sqlite"))
+        .offerings("1222,266,300,1,Programming II,266-300,", "1222,560,301,1,Pass Fail,560-301,")
+        .sections(
+          "1222,266,300,1,A1,LEC,001",
+          "1222,266,300,1,A1,LAB,001",
+          "1222,266,300,1,A1,LEC,002",
+        )
+        .teachings(
+          "1222,266,300,1,A1,LEC,001,1",
+          "1222,266,300,1,A1,LAB,001,1",
+          "1222,266,300,1,A1,LAB,001,2",
+          "1222,266,300,1,A1,LEC,002,2",
+        )
+        .grades(
+          // 001: 2 A and 2 B, a 3.5. 002: 1 AB and 1 F, a 1.75. 003: redacted.
+          "1222,266,300,001,2,0,2,0,0,0,0",
+          "1222,266,300,002,0,1,0,0,0,0,1",
+          "1222,266,300,003,,,,,,,",
+          "1222,560,301,001,0,0,0,0,0,0,0",
+        )
+    output = dir.resolve("madgrades.sqlite")
+    Build.run(input.path, output, emptyList(), emptyList())
+  }
+
+  private fun query(sql: String) = CourseDataDb.open(output).use { rows(it, sql) }
+
+  @Test
+  fun `totals each course's grade rows with counts`() {
+    assertThat(
+        query("SELECT graded, grade_reports, ROUND(gpa, 3) FROM course_grades ORDER BY graded DESC")
+      )
+      .containsExactly(listOf("6", "2", "2.917"), listOf("0", "1", null))
+      .inOrder()
+  }
+
+  @Test
+  fun `totals each subject's grade rows`() {
+    assertThat(query("SELECT subject_code, graded FROM subject_grades ORDER BY subject_code"))
+      .containsExactly(listOf("266", "6"), listOf("560", "0"))
+      .inOrder()
+  }
+
+  @Test
+  fun `credits each instructor of a section number once`() {
+    // Instructor 1 teaches LEC 001 and LAB 001, so 001's grades count once for them.
+    assertThat(
+        query(
+          "SELECT instructor_id, graded, grade_reports, ROUND(gpa, 3) FROM instructor_grades ORDER BY instructor_id"
+        )
+      )
+      .containsExactly(
+        listOf("1", "4", "1", "3.5"),
+        listOf("2", "6", "2", "2.917"),
+      )
+      .inOrder()
+  }
+}
