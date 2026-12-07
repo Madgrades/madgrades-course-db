@@ -16,19 +16,27 @@ This compiles with warnings as errors, checks formatting, and runs the tests wit
 
 Tests use JUnit and [Truth](https://truth.dev), one behavior per test, named in plain words.
 
-To build the database, export course-data's database from a checkout of [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data) with its pinned extractor, then build from it:
+The course data comes from [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data), a git submodule pinned to a commit. Dependabot opens a pull request when it changes. To build the database, fetch it and run the build script, which needs Docker and the [GitHub CLI](https://cli.github.com):
 
 ```bash
-(cd ../madgrades-course-data && docker compose run --rm -u "$(id -u):$(id -g)" -v "$PWD/../madgrades-course-db/target/course-data:/out" extractor export -o /out tables)
+git submodule update --init --depth 1
 ./mvnw package -DskipTests
-java -jar target/madgrades-course-db.jar build --database target/course-data/madgrades.sqlite -o target/madgrades.sqlite
+scripts/build-database.sh target/build
 ```
 
-`build` prints how the IDs compare with the legacy ones. `report` prints the same without writing a database. `search` queries a built database, for checking search results:
+The script exports course-data's tables with its pinned extractor, builds `target/build/course-db.sqlite` and prints how its IDs compare with the legacy ones. It checks the build against the latest release, and fails if any ID the release published would stop working. Then add those IDs to the legacy IDs, and commit the change to `legacy_ids/offerings.csv`:
 
 ```bash
-java -jar target/madgrades-course-db.jar search --database target/madgrades.sqlite courses machine learning
+java -jar target/madgrades-course-db.jar retire --database target/build/course-data/*.sqlite --published target/build/published/course-db.sqlite
 ```
+
+`report` prints the ID comparison without writing a database. `search` queries a built database, for checking search results:
+
+```bash
+java -jar target/madgrades-course-db.jar search --database target/build/course-db.sqlite courses machine learning
+```
+
+Each commit to main publishes the database as a release. Pull requests build it too, and show the ID comparison in the job summary.
 
 ## Config
 
