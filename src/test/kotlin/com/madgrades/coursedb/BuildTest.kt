@@ -44,6 +44,40 @@ class BuildTest {
   }
 
   @Test
+  fun `writes full titles and subjects' display names from the catalog`() {
+    input
+      .subjects("600,MATH,MATHEMATICS,", "295,E ASIAN,EAST ASIAN LANGUAGES,")
+      .offerings(
+        "1252,600,222,1,Calculus&Analytic Geometry 2,600-222,",
+        "1252,600,999,1,Topics,600-999,",
+      )
+    Build.run(
+      input.path,
+      output,
+      emptyList(),
+      emptyList(),
+      catalog =
+        Catalog(
+          courseTitles = mapOf(Listing("600", 222) to "Calculus and Analytic Geometry 2"),
+          subjectNamesByAbbreviation = mapOf("MATH" to "Mathematics"),
+        ),
+    )
+
+    assertThat(query("SELECT course_number, title, full_title FROM courses ORDER BY 1"))
+      .containsExactly(
+        listOf("222", "Calculus&Analytic Geometry 2", "Calculus and Analytic Geometry 2"),
+        listOf("999", "Topics", null),
+      )
+      .inOrder()
+    assertThat(query("SELECT subject_code, name, display_name FROM subjects ORDER BY 1"))
+      .containsExactly(
+        listOf("295", "EAST ASIAN LANGUAGES", null),
+        listOf("600", "MATHEMATICS", "Mathematics"),
+      )
+      .inOrder()
+  }
+
+  @Test
   fun `titles a course by its latest offering with a title`() {
     input.offerings("1222,320,561,1,Old Title,320-561,", "1224,320,561,1,,320-561,")
     build()
@@ -103,7 +137,7 @@ class BuildTest {
         listOf("266", "001", "${ml.id}"),
       )
       .inOrder()
-    assertThat(report).endsWith("Grades without a course offering: 1\n")
+    assertThat(report).contains("Grades without a course offering: 1\n")
   }
 
   @Test

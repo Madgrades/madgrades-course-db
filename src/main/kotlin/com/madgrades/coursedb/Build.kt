@@ -9,14 +9,14 @@ import java.util.UUID
 
 /**
  * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs
- * [Aggregates] and a [SearchIndex], and a `course_offering_id` on course-data's `offerings` and
- * `grades` rows.
+ * [Aggregates] and a [SearchIndex], a `course_offering_id` on course-data's `offerings` and
+ * `grades` rows, and a `display_name` on its `subjects` rows.
  */
 object Build {
   /**
    * Builds [output] from course-data's database at [input], returning a report. With [published],
    * the last published database, fails if any of its IDs would stop working: `retire` adds them to
-   * the legacy IDs.
+   * the legacy IDs. [catalog] gives courses their full titles and subjects their display names.
    */
   fun run(
     input: Path,
@@ -26,6 +26,7 @@ object Build {
     courseSynonyms: Synonyms = Synonyms(emptyList()),
     nicknames: Synonyms = Synonyms(emptyList()),
     published: Path? = null,
+    catalog: Catalog = Catalog(),
   ): String {
     if (published != null) {
       val missing =
@@ -45,7 +46,9 @@ object Build {
       db.autoCommit = false
       val courses = Courses.group(Offerings.read(db), splits)
       val match = LegacyMatches.match(legacy, courses)
-      writeCourses(db, courses)
+      val fullTitles = Titles.fullTitles(courses, catalog)
+      writeCourses(db, courses, fullTitles)
+      val displayNames = writeDisplayNames(db, catalog)
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
       writeLegacyIds(db, match)
@@ -54,23 +57,27 @@ object Build {
       db.commit()
       db.autoCommit = true
       db.execute("VACUUM")
-      Report.render(courses, legacy, splits) + "Grades without a course offering: $unlinked\n"
+      Report.render(courses, legacy, splits) +
+        "Grades without a course offering: $unlinked\n" +
+        "Courses with a full title: ${fullTitles.size} of ${courses.size}\n" +
+        "Subjects with a display name: ${displayNames.first} of ${displayNames.second}\n"
     }
   }
 
-  private fun writeCourses(db: Connection, courses: List<Course>) {
+  /**
+   * Writes the courses, with the report's title and, when the catalog has it, the full title, and
+   * their offerings.
+   */
+  private fun writeCourses(db: Connection, courses: List<Course>, fullTitles: Map<UUID, String>) {
     db.execute(
-      "CREATE TABLE courses (course_id TEXT PRIMARY KEY, course_number TEXT, title TEXT)",
+      "CREATE TABLE courses (course_id TEXT PRIMARY KEY, course_number TEXT, title TEXT, " +
+        "full_title TEXT)",
       "CREATE TABLE course_offerings (course_offering_id TEXT PRIMARY KEY, course_id TEXT, " +
         "term_code INTEGER, course_number TEXT, title TEXT)",
       "CREATE INDEX course_offerings_course ON course_offerings (course_id)",
     )
-    db.batch("INSERT INTO courses VALUES (?, ?, ?)", courses) { c ->
-      listOf(
-        c.id.toString(),
-        c.number.toString(),
-        c.offerings.lastOrNull { it.title.isNotEmpty() }?.title ?: "",
-      )
+    db.batch("INSERT INTO courses VALUES (?, ?, ?, ?)", courses) { c ->
+      listOf(c.id.toString(), c.number.toString(), c.title, fullTitles[c.id])
     }
     db.batch(
       "INSERT INTO course_offerings VALUES (?, ?, ?, ?, ?)",
@@ -78,6 +85,26 @@ object Build {
     ) { (c, o) ->
       listOf(o.id.toString(), c.id.toString(), o.termCode, o.courseNumber.toString(), o.title)
     }
+  }
+
+  /**
+   * Adds a `display_name` to course-data's subjects, the catalog's proper-case name, or NULL when
+   * it has none. Returns how many subjects have one, and how many there are.
+   */
+  private fun writeDisplayNames(db: Connection, catalog: Catalog): Pair<Int, Int> {
+    db.execute("ALTER TABLE subjects ADD COLUMN display_name TEXT")
+    val names = mutableListOf<Pair<String, String?>>()
+    db.query("SELECT subject_code, abbreviation, name FROM subjects") { r ->
+      val code = r.getString(1)
+      names.add(code to Titles.displayName(code, r.getString(2), r.getString(3), catalog))
+    }
+    db.batch(
+      "UPDATE subjects SET display_name = ? WHERE subject_code = ?",
+      names.filter { it.second != null },
+    ) { (code, name) ->
+      listOf(name, code)
+    }
+    return names.count { it.second != null } to names.size
   }
 
   private fun linkOfferings(db: Connection, courses: List<Course>) {

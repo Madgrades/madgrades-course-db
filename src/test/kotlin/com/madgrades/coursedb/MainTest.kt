@@ -13,12 +13,13 @@ import picocli.CommandLine
 class MainTest {
   @TempDir lateinit var dir: Path
   private lateinit var inputs: Array<String>
+  private lateinit var catalog: Array<String>
 
   @BeforeEach
   fun writeInputs() {
     val db =
       CourseDataDb(dir.resolve("course-data.sqlite"))
-        .offerings("1222,320,561,1,ML,320-561,", "1084,320,561,1,Accel,320-561,")
+        .offerings("1222,320,561,1,Machine Lrng,320-561,", "1084,320,561,1,Accel,320-561,")
     val first = offering(1084, 561, "320")
     val legacy = dir.resolve("legacy.csv")
     Files.writeString(
@@ -32,6 +33,25 @@ class MainTest {
       """splits { subject_code: "320" course_number: 561 term_code: 1222 reason: "reused" }""",
     )
     inputs = arrayOf("--database", "${db.path}", "--legacy-ids", "$legacy", "--splits", "$splits")
+    val aefis = dir.resolve("aefis.csv")
+    Files.writeString(
+      aefis,
+      "Subject Code,Course Number,Name,Description,Dept Code,Dept Description\n" +
+        "E C E,561,Machine Learning,,320,ELECTRICAL AND COMPUTER ENGINEERING\n",
+    )
+    val areas = dir.resolve("areas.csv")
+    Files.writeString(areas, "Code,Abbreviation,Subject Area\n")
+    val guide = dir.resolve("guide.csv")
+    Files.writeString(guide, "abbreviation,name\n")
+    catalog =
+      arrayOf(
+        "--aefis-courses",
+        "$aefis",
+        "--subject-areas",
+        "$areas",
+        "--guide-subjects",
+        "$guide",
+      )
   }
 
   private fun run(vararg args: String): String {
@@ -66,17 +86,23 @@ class MainTest {
   fun `build writes the database and reports on it`() {
     val output = dir.resolve("madgrades.sqlite")
 
-    assertThat(run("build", *inputs, "-o", "$output"))
-      .isEqualTo(summary + "Grades without a course offering: 0\n")
+    assertThat(run("build", *inputs, *catalog, "-o", "$output"))
+      .isEqualTo(
+        summary +
+          "Grades without a course offering: 0\n" +
+          "Courses with a full title: 1 of 2\n" +
+          "Subjects with a display name: 0 of 0\n"
+      )
     assertThat(Files.exists(output)).isTrue()
   }
 
   @Test
   fun `search prints the top results with their names`() {
     val output = dir.resolve("madgrades.sqlite")
-    run("build", *inputs, "-o", "$output")
+    run("build", *inputs, *catalog, "-o", "$output")
 
-    assertThat(run("search", "--database", "$output", "courses", "ml")).endsWith("\t320 561 ML\n")
+    assertThat(run("search", "--database", "$output", "courses", "learning"))
+      .endsWith("\t320 561 Machine Learning\n")
     assertThat(run("search", "--database", "$output", "instructors", "nobody")).isEmpty()
   }
 
