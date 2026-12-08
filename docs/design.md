@@ -8,6 +8,7 @@ madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/m
 - **Output:** `course-db.sqlite`, built in CI from each commit to main and published as a gzipped release asset. The API opens it read-only, so a data update is a file swap rather than a reload.
 - **Config:** `config/`, hand-edited textproto: the cases the data can't decide, such as reused course numbers, and search's synonyms.
 - **Legacy IDs:** `legacy_ids/`, every ID that was published and later replaced. Rows are only ever added.
+- **Codes:** `codes/`, the permanent number and short code of every course and instructor. Rows are only ever added.
 - **Catalog:** `catalog/`, dated snapshots of UW–Madison's catalog with full course titles and proper-case subject names, which the grade reports lack. Its README says where each came from.
 
 The build is deterministic: the same course-data commit always produces the same database.
@@ -48,6 +49,20 @@ Fixes to the data or the grouping, and adding earlier terms, replace IDs. Links 
 
 Instructors are identified by their employee ID, and subjects by their code.
 
+### Short codes
+
+Each course and instructor also has a short code, like `wuhu`, for its URL on madgrades.com (`/courses/wuhu/introduction-to-psychology`). A code lasts: once given, it leads to the same course or instructor for good.
+
+- **Numbers.** Each course and instructor is given a permanent integer, once, in `codes/courses.csv` and `codes/instructors.csv`: its number, its ID when it was given, and its code. The ledgers are only appended to, so a number is never changed or reused. Courses and instructors are numbered separately, from 1.
+- **Codes.** A number's code is its [Sqids](https://sqids.org) encoding with the alphabet, minimum length and blocklist in `config/short_codes.textproto`: lowercase letters only, at least 4 of them, and no word from Sqids' blocklist or ours. Sqids is reversible, so two numbers never share a code, and every Sqids library encodes the same way. Lowercase letters keep a code from looking like an instructor's number, a UUID or a listing like `psych-202`, which the site resolves separately. The first 15,624 numbers have 4 letters and the next 375,000 or so 5: all 14,319 courses had 4 when codes were introduced, and instructors 4 up to number 15,624 and 5 after.
+- **Committed, not computed per build.** Numbering in a build would give a new course whatever number its place in that build's order got, which a course added earlier in a later build would take. A committed ledger is what makes numbers permanent, and the build stays deterministic: the same commit builds the same codes.
+- **New courses and instructors.** A build fails when a current course or instructor has no code. The `assign-codes` command appends the next numbers, courses by first term and instructors by ID, so each change that adds them shows its new codes in its pull request, as `retire` shows replaced IDs.
+- **Replaced IDs.** A course whose ID is replaced keeps its code: the code's ledger row keeps the old ID, which leads to the current course through the legacy IDs. A course without a row of its own takes the lowest-numbered code of the legacy IDs that lead to it, so it needs no new number. When two courses' IDs are merged into one, the survivor keeps its own code and the other's code leads to it.
+- **Checked.** The build fails if a code isn't its number's encoding (as a change to the config or the library would cause), the numbers skip or repeat, a ledger row's ID is neither current nor a legacy ID, or a code the last release published is missing or has a different number or ID.
+- **Computed here, not in the API.** The codes are stored in the database rather than encoded by the API or the site. The ledger pins them whatever any Sqids library later does, and the API and the site need no Sqids of their own: a code is a key, looked up in an index.
+
+Instructors' IDs are never replaced, so their codes always lead to themselves.
+
 ### Tables
 
 `course-db.sqlite` is course-data's database, unchanged, plus Madgrades' own tables and links:
@@ -57,10 +72,12 @@ Instructors are identified by their employee ID, and subjects by their code.
 - A `course_offering_id` on course-data's `offerings` rows, which `sections`, `meetings` and `teachings` join through their term, subject, number and offer.
 - A `course_offering_id` on `grades` rows. Grade reports have no offer number, so a grade row links through its subject and number, or, when that subject and number is in several offerings in its term, through its section's offer number. The few grade rows neither decides stay unlinked: 21 of 556,041.
 - `legacy_ids`, mapping each replaced course and course offering ID to its current one.
+- `course_codes` and `instructor_codes`, [every code](#short-codes) with its number and the ID it was given to, and for courses the current course it leads to. A `code` on `courses` and on course-data's `instructors` rows is each one's own code, which its URL uses; a code in `course_codes` that isn't its course's own is a retired one, which the site redirects.
+- `course_listings`, the listings of each course's latest term, for its page's heading: the main one first, the one most students took that term (then most in every term, then by abbreviation), then the rest in that order.
 - `course_grades`, `subject_grades` and `instructor_grades`, the totals the explore pages sort and filter: how many A to F grades were given, from how many sections' grade reports, and their GPA. A cross-listed section has a grade row per listing, each with that listing's students, and counts as one report, so a course's average class size is its sections' size as madgrades.com v1 showed it. Every course, subject and instructor has a row, with 0, 0 and no GPA when it has no grades, and each table has a covering index for each way the API sorts it (`graded`, `gpa` and the exact average per grade report, each ascending and descending, then by key), so the API pages any sort by scanning an index, however deep the page, and counts a list from one table. `subjects` and `instructors` get unique indexes on their keys, so a query that joins them to their totals without reading them skips the join. Redacted rows have no counts and don't count. An instructor is credited with a grade row when they teach any section of its listing with its section number, once however many such sections they teach, so a lecture and a lab with the same number count once.
 - The course, instructor and subject pages' materialized views, `mv_course`, `mv_course_terms`, `mv_course_instructors`, `mv_course_instructor_terms`, `mv_instructor`, `mv_instructor_terms`, `mv_instructor_courses`, `mv_subject`, `mv_subject_terms` and `mv_subject_courses`, with `mv_schema`, [below](#materialized-views).
 - `course_search`, `subject_search` and `instructor_search`, the FTS5 search tables.
-- Indexes for the API's lookups that course-data's don't serve: `offerings` by `course_offering_id` with `subject_code`, so an offering's subjects are read from the index; `course_offerings` by term; `legacy_ids` by current ID; and `teachings` by listing and section number, which a grade row joins to credit its instructors, rather than every teaching of its listing.
+- Indexes for the API's lookups that course-data's don't serve: `offerings` by `course_offering_id` with `subject_code`, so an offering's subjects are read from the index; `offerings` by listing, newest term first, which resolves a link like `/courses/psych-202` to the course last listed that way; `instructors` by code; `course_offerings` by term; `legacy_ids` by current ID; and `teachings` by listing and section number, which a grade row joins to credit its instructors, rather than every teaching of its listing.
 
 ### Materialized views
 

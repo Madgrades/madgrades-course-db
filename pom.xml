@@ -41,6 +41,12 @@
             <version>${protobuf.version}</version>
         </dependency>
         <dependency>
+            <!-- Encodes the permanent course and instructor numbers as short URL codes. -->
+            <groupId>org.sqids</groupId>
+            <artifactId>sqids</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
             <groupId>org.xerial</groupId>
             <artifactId>sqlite-jdbc</artifactId>
             <version>3.49.1.0</version>

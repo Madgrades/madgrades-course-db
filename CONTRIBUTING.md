@@ -30,6 +30,14 @@ The script exports course-data's tables with its pinned extractor, builds `targe
 java -jar target/madgrades-course-db.jar retire --database target/build/course-data/*.sqlite --published target/build/published/course-db.sqlite
 ```
 
+It also fails when a course or instructor has no short code yet, as after a course-data update adds new ones. Give them the next numbers, and commit the change to `codes/`:
+
+```bash
+java -jar target/madgrades-course-db.jar assign-codes --database target/build/course-data/*.sqlite
+```
+
+Run `retire` first when both fail: a course whose ID was replaced keeps its code through its legacy ID, so it needs no new one.
+
 `report` prints the ID comparison without writing a database. `search` queries a built database, for checking search results:
 
 ```bash
@@ -42,6 +50,7 @@ Each commit to main publishes the database as a release. Pull requests build it 
 
 The hand-edited files are in `config/`, as textproto with the schema in [`config.proto`](src/main/proto/madgrades/coursedb/config.proto). Everything else in the repo is code or data the build writes.
 
+- `short_codes.textproto` sets up how permanent numbers become short codes. It's set once: changing it would change published codes, which the build refuses.
 - `splits.textproto` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add one when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split.
 - `course_synonyms.textproto` groups words search treats as the same in course titles and subject names, such as "ii", "2", "two" and "second". `nicknames.textproto` does the same for instructors' first names.
 

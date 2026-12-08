@@ -1,5 +1,6 @@
 package com.madgrades.coursedb
 
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Callable
 import kotlin.system.exitProcess
@@ -15,7 +16,13 @@ import picocli.CommandLine.Parameters
   description = ["Builds the Madgrades database from madgrades-course-data."],
   version = ["1.0.0"],
   subcommands =
-    [BuildCommand::class, ReportCommand::class, RetireCommand::class, SearchCommand::class],
+    [
+      BuildCommand::class,
+      ReportCommand::class,
+      RetireCommand::class,
+      AssignCodesCommand::class,
+      SearchCommand::class,
+    ],
 )
 class MadgradesCourseDb {
   companion object {
@@ -40,6 +47,21 @@ class Inputs {
 
   @Option(names = ["--splits"], description = ["Default: \${DEFAULT-VALUE}."])
   var splits: Path = Path.of("config/splits.textproto")
+
+  @Option(names = ["--course-codes"], description = ["Default: \${DEFAULT-VALUE}."])
+  var courseCodes: Path = Path.of("codes/courses.csv")
+
+  @Option(names = ["--instructor-codes"], description = ["Default: \${DEFAULT-VALUE}."])
+  var instructorCodes: Path = Path.of("codes/instructors.csv")
+
+  @Option(names = ["--short-codes"], description = ["Default: \${DEFAULT-VALUE}."])
+  var shortCodes: Path = Path.of("config/short_codes.textproto")
+
+  /** The code ledgers, empty where a ledger file doesn't exist yet. */
+  fun codes(): CodeLedgers {
+    fun rows(path: Path) = if (Files.exists(path)) CodeLedger.read(path) else emptyList()
+    return CodeLedgers(ShortCodes.read(shortCodes), rows(courseCodes), rows(instructorCodes))
+  }
 }
 
 @Command(
@@ -85,6 +107,7 @@ class BuildCommand : Callable<Int> {
         output,
         LegacyOfferings.read(inputs.legacyIds),
         Splits.read(inputs.splits),
+        inputs.codes(),
         Synonyms.read(courseSynonyms),
         Synonyms.read(nicknames),
         published,
@@ -150,6 +173,36 @@ class RetireCommand : Callable<Int> {
       }
     LegacyOfferings.append(inputs.legacyIds, missing)
     println("Added ${missing.size} legacy offerings to ${inputs.legacyIds}")
+    return 0
+  }
+}
+
+@Command(
+  name = "assign-codes",
+  mixinStandardHelpOptions = true,
+  description =
+    [
+      "Gives each course and instructor without a code the next permanent number, appending them " +
+        "to the code ledgers."
+    ],
+)
+class AssignCodesCommand : Callable<Int> {
+  @Mixin lateinit var inputs: Inputs
+
+  override fun call(): Int {
+    val (courses, instructors) =
+      Build.assignCodes(
+        inputs.database,
+        LegacyOfferings.read(inputs.legacyIds),
+        Splits.read(inputs.splits),
+        inputs.codes(),
+      )
+    CodeLedger.append(inputs.courseCodes, courses)
+    CodeLedger.append(inputs.instructorCodes, instructors)
+    println(
+      "Added ${courses.size} course codes to ${inputs.courseCodes} and ${instructors.size} " +
+        "instructor codes to ${inputs.instructorCodes}"
+    )
     return 0
   }
 }
