@@ -3,7 +3,11 @@ package com.madgrades.coursedb
 import java.util.UUID
 
 /** A course: its offerings across terms, in term order. */
-data class Course(val id: UUID, val number: Int, val offerings: List<Offering>)
+data class Course(val id: UUID, val number: Int, val offerings: List<Offering>) {
+  /** The title of its latest offering with a title, or empty. */
+  val title: String
+    get() = offerings.lastOrNull { it.title.isNotEmpty() }?.title ?: ""
+}
 
 object Courses {
   /**

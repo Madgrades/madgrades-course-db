@@ -45,6 +45,10 @@ The hand-edited files are in `config/`, as textproto with the schema in [`config
 - `splits.textproto` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add one when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split.
 - `course_synonyms.textproto` groups words search treats as the same in course titles and subject names, such as "ii", "2", "two" and "second". `nicknames.textproto` does the same for instructors' first names.
 
+## Catalog
+
+`catalog/` holds dated catalog snapshots, the source of courses' full titles and subjects' display names. Its README says where each came from. Replace a snapshot with a newer download rather than editing it, and update the README's date and source.
+
 ## Pull requests
 
 Keep each pull request to one change, ideally one commit, and describe what it changes and how you tested it.

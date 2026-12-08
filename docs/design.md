@@ -8,6 +8,7 @@ madgrades-course-db turns [madgrades-course-data](https://github.com/Madgrades/m
 - **Output:** `course-db.sqlite`, built in CI from each commit to main and published as a gzipped release asset. The API opens it read-only, so a data update is a file swap rather than a reload.
 - **Config:** `config/`, hand-edited textproto: the cases the data can't decide, such as reused course numbers, and search's synonyms.
 - **Legacy IDs:** `legacy_ids/`, every ID that was published and later replaced. Rows are only ever added.
+- **Catalog:** `catalog/`, dated snapshots of UW–Madison's catalog with full course titles and proper-case subject names, which the grade reports lack. Its README says where each came from.
 
 The build is deterministic: the same course-data commit always produces the same database.
 
@@ -51,19 +52,30 @@ Instructors are identified by their employee ID, and subjects by their code.
 
 `course-db.sqlite` is course-data's database, unchanged, plus Madgrades' own tables and links:
 
-- `courses` and `course_offerings`, with their IDs and titles. A course is titled by its latest offering with a title.
+- `courses` and `course_offerings`, with their IDs and titles. A course is titled by its latest offering with a title, and has a `full_title` from the catalog when one matches, as [below](#titles-and-subject-names).
+- A `display_name` on course-data's `subjects` rows, the subject's proper-case name.
 - A `course_offering_id` on course-data's `offerings` rows, which `sections`, `meetings` and `teachings` join through their term, subject, number and offer.
 - A `course_offering_id` on `grades` rows. Grade reports have no offer number, so a grade row links through its subject and number, or, when that subject and number is in several offerings in its term, through its section's offer number. The few grade rows neither decides stay unlinked: 21 of 556,041.
 - `legacy_ids`, mapping each replaced course and course offering ID to its current one.
 - `course_grades`, `subject_grades` and `instructor_grades`, the totals the explore pages sort and filter: how many A to F grades were given, from how many grade rows, and their GPA. Redacted rows have no counts and don't count. An instructor is credited with a grade row when they teach any section of its listing with its section number, once however many such sections they teach, so a lecture and a lab with the same number count once.
 - `course_search`, `subject_search` and `instructor_search`, the FTS5 search tables.
 
+### Titles and subject names
+
+The grade reports shorten course titles to fit a column ("Calc--Functns of Variables") and print subject names in capitals ("MATHEMATICS"). The catalog snapshots have the full forms. Where no full form matches, the column is NULL and the API shows the report's own: guessing at abbreviations ("Functns") or title-casing acronyms gets them wrong.
+
+`courses.full_title` comes from the AEFIS export of April 2018, which has one title per subject code and number. A course's candidates are the export's titles for each of its listings. A candidate counts if the course's current title abbreviates it: each word, in order, is a word of the candidate with the same first letter and its letters in order, or the same number ("II", "2nd" and "Second"), and the candidate may have words the title drops. Some report titles shorten past that ("Neural Base Comm") or reorder words, so a candidate also counts when at least 60% of the title's words share their start with one of its words, but only for a course that had its current title in fall 2016 to fall 2018. That limit keeps out a title from before a rename (CHEM 343 was Introductory Organic Chemistry and is now Organic Chemistry I) and from another course that reused the number. When a cross-listed course's listings give several candidates that count, the one the title spells out word for word wins, and otherwise there's no full title. Courses created since 2018 have no full title, since the export doesn't have them.
+
+`subjects.display_name` is the Guide's name for the subject's abbreviation, else the old extractor's name for its code, else a name in either that is the report's name in other capitals (ENGLISH is ENGL in the Guide).
+
+The build's report counts the courses and subjects that have them.
+
 ### Search
 
 Courses, subjects and instructors are searched with SQLite's [FTS5](https://www.sqlite.org/fts5.html), in the same file. At about 14,000 courses the index is about 9 MB.
 
 - Words match the start of indexed words, with whole words ranking higher, and results rank by BM25. A course's number counts most, then its subjects, then its titles. Matching inside words would take the trigram tokenizer, which can't match words under 3 letters like "cs".
-- A course is also indexed by its subjects' abbreviations without spaces ("compsci", "ece") and their initials ("cs"), and by each word of its titles once, so a course renamed several times doesn't rank higher.
+- A course is also indexed by its subjects' abbreviations without spaces ("compsci", "ece") and their initials ("cs"), and by each word of its titles once, so a course renamed several times doesn't rank higher. Its titles are its report titles and its full title, and its subjects' names their names and display names, so either's words find it.
 - Among similar matches, courses and instructors with more graded students rank higher, so "spanish" lists the Spanish courses most students take first.
 - Synonyms and nicknames from `config/` go into the indexed text, in a lower-weighted column, so queries need no expansion.
 - When a query finds fewer than 5 results, it's retried with each word also matching the indexed words one typo away, from the index's vocabulary.
