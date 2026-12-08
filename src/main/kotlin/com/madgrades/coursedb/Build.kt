@@ -9,8 +9,8 @@ import java.util.UUID
 
 /**
  * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs
- * [Aggregates] and a [SearchIndex], a `course_offering_id` on course-data's `offerings` and
- * `grades` rows, and a `display_name` on its `subjects` rows.
+ * [Aggregates], [MaterializedViews] and a [SearchIndex], a `course_offering_id` on course-data's
+ * `offerings` and `grades` rows, and a `display_name` on its `subjects` rows.
  */
 object Build {
   /**
@@ -54,6 +54,8 @@ object Build {
       writeLegacyIds(db, match)
       writeLookupIndexes(db)
       Aggregates.write(db)
+      MaterializedViews.write(db)
+      MaterializedViews.check(db)
       SearchIndex.write(db, courseSynonyms, nicknames)
       db.commit()
       db.autoCommit = true

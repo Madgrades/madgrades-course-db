@@ -58,8 +58,33 @@ Instructors are identified by their employee ID, and subjects by their code.
 - A `course_offering_id` on `grades` rows. Grade reports have no offer number, so a grade row links through its subject and number, or, when that subject and number is in several offerings in its term, through its section's offer number. The few grade rows neither decides stay unlinked: 21 of 556,041.
 - `legacy_ids`, mapping each replaced course and course offering ID to its current one.
 - `course_grades`, `subject_grades` and `instructor_grades`, the totals the explore pages sort and filter: how many A to F grades were given, from how many grade rows, and their GPA. Every course, subject and instructor has a row, with 0, 0 and no GPA when it has no grades, and each table has a covering index for each way the API sorts it (`graded`, `gpa` and the exact average per grade row, each ascending and descending, then by key), so the API pages any sort by scanning an index, however deep the page, and counts a list from one table. `subjects` and `instructors` get unique indexes on their keys, so a query that joins them to their totals without reading them skips the join. Redacted rows have no counts and don't count. An instructor is credited with a grade row when they teach any section of its listing with its section number, once however many such sections they teach, so a lecture and a lab with the same number count once.
+- The course page's materialized views, `mv_course`, `mv_course_terms`, `mv_course_instructors` and `mv_course_instructor_terms`, with `mv_schema`, [below](#materialized-views).
 - `course_search`, `subject_search` and `instructor_search`, the FTS5 search tables.
 - Indexes for the API's lookups that course-data's don't serve: `offerings` by `course_offering_id` with `subject_code`, so an offering's subjects are read from the index; `course_offerings` by term; `legacy_ids` by current ID; and `teachings` by listing and section number, which a grade row joins to credit its instructors, rather than every teaching of its listing.
+
+### Materialized views
+
+Each page view that needs a fast lookup gets its own denormalized read model: a table holding only what that view shows, shaped as it shows it, keyed by the view's lookup, so the API serves the view with one indexed read, well within a page's budget. The normalized tables above stay the source of truth, and these are derived from them.
+
+SQLite has no native materialized views, so each is a table whose name starts with `mv_`, built by `MaterializedViews` in the same build step, transaction and file as the canonical tables. They can't fall out of sync with them, by construction:
+
+- **Same build, same file.** There's no separate job, no incremental update, and no path that writes canonical data without rebuilding them. A release is immutable: a new file each time, which the API opens with `immutable=1`.
+- **Derived from the canonical tables only, by SQL in the build** (`INSERT ... SELECT` from `grades`, `course_offerings`, `teachings` and `instructors`), never computed from course-data's raw rows in a second code path that could disagree.
+- **Checked at build time.** After writing them, the build recomputes each view from the canonical tables another way and fails on any difference, over every course: each course's and each term's counts from its grade rows, each course's A to F total and GPA against `course_grades`, each instructor's per-term counts from the grade rows they're credited with, their totals and first and last terms against those rows, the set of terms against `course_offerings`, and the names against `instructors`. Unit tests cover the views on fixtures, including that a changed row fails the check.
+- **Checked by the API.** `mv_schema` holds the views' schema version, `MaterializedViews.SCHEMA_VERSION`, which changes with any change to their columns or meaning. The API refuses to open a release that lacks the views or has an older version, as it does for any table it reads.
+
+Counts are of the grades that count toward a GPA, A to F, from grade rows with counts (redacted rows have none). An instructor is credited with a grade row as the totals credit it. A term's counts are of every offering of the course in it. Every table is `WITHOUT ROWID` and keyed by the selection it serves:
+
+| Table | Key | Holds |
+| --- | --- | --- |
+| `mv_course` | course | the course's counts; every course has a row |
+| `mv_course_terms` | course, term | every term the course was offered in, with its counts, all 0 without grades: the page's term list and GPA over time |
+| `mv_course_instructors` | course, instructor | each instructor credited with a grade row of the course, with their name, counts and first and last terms: the instructor list |
+| `mv_course_instructor_terms` | course, instructor, term | an instructor's counts each term; the index `mv_course_instructor_terms_term` (course, term, instructor) lists a term's instructors |
+
+On the 2026-12-08 release they hold 14,319, 236,986, 87,028 and 344,925 rows, add about 62 MB to a 412 MB file, and take about 3 s to write and 6 s to check. The course page reads them in under a millisecond: 0.1 ms for PSYCH 202 and 0.6 ms for 990 Research, whose 763 instructors are the largest list.
+
+The same pattern serves the next pages, which aren't built yet: the instructor page (instructor, instructor by course and by term), the explore lists filtered by instructor or subject, and the subject page (subject, and subject by term).
 
 ### Titles and subject names
 
