@@ -27,7 +27,8 @@ internal class CourseDataDb(val path: Path) {
         s.execute(
           "CREATE TABLE grades (term_code INTEGER, subject_code TEXT, course_number TEXT, " +
             "section TEXT, a_count INTEGER, ab_count INTEGER, b_count INTEGER, bc_count INTEGER, " +
-            "c_count INTEGER, d_count INTEGER, f_count INTEGER)"
+            "c_count INTEGER, d_count INTEGER, f_count INTEGER, section_extra TEXT, " +
+            "occurrence INTEGER)"
         )
         s.execute(
           "CREATE TABLE subjects (subject_code TEXT, abbreviation TEXT, name TEXT, " +
@@ -44,8 +45,13 @@ internal class CourseDataDb(val path: Path) {
 
   fun teachings(vararg rows: String) = insert("teachings", 8, rows)
 
-  /** Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts. */
-  fun grades(vararg rows: String) = insert("grades", 11, rows)
+  /**
+   * Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts, and
+   * optionally the extra section number and occurrence.
+   */
+  fun grades(vararg rows: String) = apply {
+    for (row in rows) insert("grades", row.split(',').size, arrayOf(row))
+  }
 
   fun subjects(vararg rows: String) = insert("subjects", 4, rows)
 
@@ -60,7 +66,10 @@ internal class CourseDataDb(val path: Path) {
   private fun insert(table: String, columns: Int, rows: Array<out String>): CourseDataDb {
     connect().use { db ->
       db
-        .prepareStatement("INSERT INTO $table VALUES (${List(columns) { "?" }.joinToString()})")
+        .prepareStatement(
+          "INSERT INTO $table (${columnNames(db, table).take(columns).joinToString()}) " +
+            "VALUES (${List(columns) { "?" }.joinToString()})"
+        )
         .use { s ->
           for (row in rows) {
             val fields = row.split(',')
@@ -73,6 +82,9 @@ internal class CourseDataDb(val path: Path) {
     return this
   }
 }
+
+private fun columnNames(db: Connection, table: String): List<String> =
+  rows(db, "SELECT name FROM pragma_table_info('$table') ORDER BY cid").map { it.single()!! }
 
 internal fun offering(term: Int, number: Int, vararg subjects: String, title: String = "") =
   Offering(term, number, subjects.toList().sorted(), title)
