@@ -27,7 +27,9 @@ internal class CourseDataDb(val path: Path) {
         s.execute(
           "CREATE TABLE grades (term_code INTEGER, subject_code TEXT, course_number TEXT, " +
             "section TEXT, a_count INTEGER, ab_count INTEGER, b_count INTEGER, bc_count INTEGER, " +
-            "c_count INTEGER, d_count INTEGER, f_count INTEGER)"
+            "c_count INTEGER, d_count INTEGER, f_count INTEGER, s_count INTEGER, u_count INTEGER, " +
+            "cr_count INTEGER, n_count INTEGER, p_count INTEGER, i_count INTEGER, " +
+            "nw_count INTEGER, nr_count INTEGER, other_count INTEGER)"
         )
         s.execute(
           "CREATE TABLE subjects (subject_code TEXT, abbreviation TEXT, name TEXT, " +
@@ -44,8 +46,22 @@ internal class CourseDataDb(val path: Path) {
 
   fun teachings(vararg rows: String) = insert("teachings", 8, rows)
 
-  /** Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts. */
-  fun grades(vararg rows: String) = insert("grades", 11, rows)
+  /**
+   * Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts, and
+   * optionally S, U, CR, N, P, I, NW, NR and other counts, which are otherwise 0 (NULL when the A
+   * count is, as in a redacted row).
+   */
+  fun grades(vararg rows: String) =
+    insert(
+      "grades",
+      20,
+      rows
+        .map { row ->
+          if (row.split(',').size != 11) row
+          else row + (if (row.split(',')[4].isEmpty()) ",,,,,,,,," else ",0,0,0,0,0,0,0,0,0")
+        }
+        .toTypedArray(),
+    )
 
   fun subjects(vararg rows: String) = insert("subjects", 4, rows)
 
