@@ -29,7 +29,8 @@ internal class CourseDataDb(val path: Path) {
             "section TEXT, a_count INTEGER, ab_count INTEGER, b_count INTEGER, bc_count INTEGER, " +
             "c_count INTEGER, d_count INTEGER, f_count INTEGER, s_count INTEGER, u_count INTEGER, " +
             "cr_count INTEGER, n_count INTEGER, p_count INTEGER, i_count INTEGER, " +
-            "nw_count INTEGER, nr_count INTEGER, other_count INTEGER)"
+            "nw_count INTEGER, nr_count INTEGER, other_count INTEGER, section_extra TEXT, " +
+            "occurrence INTEGER)"
         )
         s.execute(
           "CREATE TABLE subjects (subject_code TEXT, abbreviation TEXT, name TEXT, " +
@@ -49,19 +50,21 @@ internal class CourseDataDb(val path: Path) {
   /**
    * Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts, and
    * optionally S, U, CR, N, P, I, NW, NR and other counts, which are otherwise 0 (NULL when the A
-   * count is, as in a redacted row).
+   * count is, as in a redacted row), then optionally the extra section number and occurrence. A row
+   * of A to F counts and the section fields leaves out the other grades' counts.
    */
-  fun grades(vararg rows: String) =
-    insert(
-      "grades",
-      20,
-      rows
-        .map { row ->
-          if (row.split(',').size != 11) row
-          else row + (if (row.split(',')[4].isEmpty()) ",,,,,,,,," else ",0,0,0,0,0,0,0,0,0")
+  fun grades(vararg rows: String) = apply {
+    for (row in rows) {
+      val fields = row.split(',')
+      val full =
+        if (fields.size != 11 && fields.size != 13) fields
+        else {
+          val others = List(9) { if (fields[4].isEmpty()) "" else "0" }
+          fields.take(11) + others + fields.drop(11)
         }
-        .toTypedArray(),
-    )
+      insert("grades", full.size, arrayOf(full.joinToString(",")))
+    }
+  }
 
   fun subjects(vararg rows: String) = insert("subjects", 4, rows)
 
@@ -76,7 +79,10 @@ internal class CourseDataDb(val path: Path) {
   private fun insert(table: String, columns: Int, rows: Array<out String>): CourseDataDb {
     connect().use { db ->
       db
-        .prepareStatement("INSERT INTO $table VALUES (${List(columns) { "?" }.joinToString()})")
+        .prepareStatement(
+          "INSERT INTO $table (${columnNames(db, table).take(columns).joinToString()}) " +
+            "VALUES (${List(columns) { "?" }.joinToString()})"
+        )
         .use { s ->
           for (row in rows) {
             val fields = row.split(',')
@@ -89,6 +95,9 @@ internal class CourseDataDb(val path: Path) {
     return this
   }
 }
+
+private fun columnNames(db: Connection, table: String): List<String> =
+  rows(db, "SELECT name FROM pragma_table_info('$table') ORDER BY cid").map { it.single()!! }
 
 internal fun offering(term: Int, number: Int, vararg subjects: String, title: String = "") =
   Offering(term, number, subjects.toList().sorted(), title)

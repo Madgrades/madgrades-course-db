@@ -213,6 +213,38 @@ class MaterializedViewsTest {
   }
 
   @Test
+  fun `counts a cross-listed section as one grade report, as the totals do`() {
+    val input =
+      CourseDataDb(dir.resolve("cross-listed.sqlite"))
+        .offerings(
+          "1222,266,577,1,Algorithms,266-577,offer_numbers",
+          "1222,600,577,1,Algorithms,266-577,offer_numbers",
+        )
+        .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
+        .instructors("1,ONE")
+        .sections("1222,266,577,1,A1,LEC,001", "1222,600,577,1,A1,LEC,001")
+        .teachings("1222,266,577,1,A1,LEC,001,1", "1222,600,577,1,A1,LEC,001,1")
+        // Section 001's students are split between the two listings.
+        .grades("1222,266,577,001,3,0,0,0,0,0,0,,1", "1222,600,577,001,1,0,0,0,0,0,0,,1")
+    val built = dir.resolve("cross-listed-madgrades.sqlite")
+    // The build fails if the views and the totals disagree.
+    Build.run(input.path, built, emptyList(), emptyList())
+    CourseDataDb.open(built).use {
+      assertThat(
+          rows(
+            it,
+            "SELECT m.a_count, m.grade_reports, cg.grade_reports, t.grade_reports, " +
+              "i.grade_reports, ig.grade_reports FROM mv_course m " +
+              "JOIN course_grades cg USING (course_id) JOIN mv_course_terms t USING (course_id) " +
+              "JOIN mv_course_instructors i USING (course_id) " +
+              "JOIN instructor_grades ig USING (instructor_id)",
+          )
+        )
+        .containsExactly(listOf("4", "1", "1", "1", "1", "1"))
+    }
+  }
+
+  @Test
   fun `fails when a view disagrees with the canonical tables`() {
     CourseDataDb.open(output).use { db ->
       db.execute(
