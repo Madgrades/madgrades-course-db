@@ -92,9 +92,7 @@ On the 2026-12-08 release they hold 14,319, 236,986, 87,028 and 344,925 rows, ad
 
 The instructor views hold 32,048, 233,159 and 121,525 rows and add about 20 MB (473.6 to 493.2 MB, both vacuumed, measured without and with them). All the views together take about 11 s to write and 13 s to check. They list every term and course an instructor taught a section in, from `teachings`, with 0 counts where they have no grade reports: 106,958 of the terms have none. The 21 grade rows without a course offering (19 with counts) count toward their instructors' `mv_instructor` and `mv_instructor_terms`, as they do in `instructor_grades`, but toward no course. The check compares the instructor views with their recomputation from `teachings` and the grade rows both ways, with `instructor_grades`, and `mv_instructor_courses` with `mv_course_instructors` and the courses each instructor taught.
 
-The subject views hold 212, 10,517 and 16,973 rows (at most 419 courses for a subject) and add about 7 MB more (496 to 503 MB). All the views together take about 8 s to write and 13 s to check. The check compares the subject views with their recomputation both ways, `mv_subject` with `subject_grades`, and each subject course's totals with `mv_course`.
-
-
+The subject views hold 212, 10,517 and 16,973 rows (at most 419 courses for a subject) and add about 7 MB more. Counting grade reports by section, the totals and all the views together take about 24 s to write and 21 s to check. The check compares the subject views with their recomputation both ways, `mv_subject` with `subject_grades`, and each subject course's totals with `mv_course`.
 
 ### Titles and subject names
 
