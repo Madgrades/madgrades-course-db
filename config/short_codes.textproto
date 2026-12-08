@@ -1,0 +1,28 @@
+# proto-file: ../src/main/proto/madgrades/coursedb/config.proto
+# proto-message: madgrades.coursedb.ShortCodes
+#
+# How course and instructor numbers become the short codes in their URLs, such as
+# madgrades.com/courses/<code>. Lowercase letters only, so a code never looks like a number, a UUID
+# or a course listing ("psych-202"), and reads aloud without "zero or o". At 4 characters there are
+# 25^3 = 15,625 codes, so the first courses' codes have 4 and later ones 5.
+#
+# Never edit this file: every published code is in codes/, and the build fails if this file would
+# encode any number differently. A word added to the blocklist would change the codes containing it.
+
+alphabet: "abcdefghijklmnopqrstuvwxyz"
+min_length: 4
+
+# Words that read badly in a grade site's URL, which Sqids' blocklist doesn't have.
+blocklist: [
+  "cheat",
+  "dumb",
+  "dead",
+  "fail",
+  "flunk",
+  "hate",
+  "kill",
+  "lame",
+  "loser",
+  "stupid",
+  "ugly"
+]

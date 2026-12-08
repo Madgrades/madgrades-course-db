@@ -8,21 +8,25 @@ import java.sql.DriverManager
 import java.util.UUID
 
 /**
- * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs
- * [Aggregates], [MaterializedViews] and a [SearchIndex], a `course_offering_id` on course-data's
- * `offerings` and `grades` rows, and a `display_name` on its `subjects` rows.
+ * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs,
+ * short codes, [CourseListings], [Aggregates], [MaterializedViews] and a [SearchIndex], a
+ * `course_offering_id` on course-data's `offerings` and `grades` rows, a `display_name` on its
+ * `subjects` rows and a `code` on its `instructors` rows.
  */
 object Build {
   /**
    * Builds [output] from course-data's database at [input], returning a report. With [published],
    * the last published database, fails if any of its IDs would stop working: `retire` adds them to
-   * the legacy IDs. [catalog] gives courses their full titles and subjects their display names.
+   * the legacy IDs, or if any of its codes changed or went away. [catalog] gives courses their full
+   * titles and subjects their display names. Fails if a course or instructor has no code in
+   * [codes]: `assign-codes` adds them.
    */
   fun run(
     input: Path,
     output: Path,
     legacy: List<LegacyOffering>,
     splits: List<Split>,
+    codes: CodeLedgers,
     courseSynonyms: Synonyms = Synonyms(emptyList()),
     nicknames: Synonyms = Synonyms(emptyList()),
     published: Path? = null,
@@ -40,6 +44,7 @@ object Build {
         "${missing.size} published offering and course IDs would stop working, such as " +
           "${missing.first().offeringId}. Run retire to add them to the legacy IDs."
       }
+      readOnly(published).use { checkPublishedCodes(it, codes) }
     }
     Files.copy(input, output, REPLACE_EXISTING)
     return DriverManager.getConnection("jdbc:sqlite:$output").use { db ->
@@ -51,11 +56,22 @@ object Build {
         abbreviations[it.getString(1)] = it.getString(2)
       }
       val fullTitles = Titles.fullTitles(courses, catalog, abbreviations)
-      writeCourses(db, courses, fullTitles)
+      val courseCodes =
+        Codebooks.resolve(
+          codes.courses,
+          courses.mapTo(HashSet()) { it.id.toString() },
+          legacyCourses(match),
+          codes.codes,
+        )
+      val instructorCodes =
+        Codebooks.resolve(codes.instructors, instructorIds(db).toSet(), emptyMap(), codes.codes)
+      writeCourses(db, courses, fullTitles, courseCodes)
       val displayNames = writeDisplayNames(db, catalog)
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
       writeLegacyIds(db, match)
+      writeCodes(db, courseCodes, instructorCodes)
+      CourseListings.write(db)
       writeLookupIndexes(db)
       Aggregates.write(db)
       MaterializedViews.write(db)
@@ -67,7 +83,77 @@ object Build {
       Report.render(courses, legacy, splits) +
         "Grades without a course offering: $unlinked\n" +
         "Courses with a full title: ${fullTitles.size} of ${courses.size}\n" +
-        "Subjects with a display name: ${displayNames.first} of ${displayNames.second}\n"
+        "Subjects with a display name: ${displayNames.first} of ${displayNames.second}\n" +
+        "Codes: ${codeReport(courseCodes)} for courses, ${codeReport(instructorCodes)} for " +
+        "instructors\n"
+    }
+  }
+
+  /**
+   * The code ledger rows [codes] lacks: one for each course and instructor in course-data's
+   * database at [input] without a code, courses by first term, instructors by ID.
+   */
+  fun assignCodes(
+    input: Path,
+    legacy: List<LegacyOffering>,
+    splits: List<Split>,
+    codes: CodeLedgers,
+  ): Pair<List<CodeRow>, List<CodeRow>> =
+    readOnly(input).use { db ->
+      val courses = Courses.group(Offerings.read(db), splits)
+      val match = LegacyMatches.match(legacy, courses)
+      Codebooks.assign(
+        codes.courses,
+        courses.map { it.id.toString() },
+        legacyCourses(match),
+        codes.codes,
+      ) to Codebooks.assign(codes.instructors, instructorIds(db), emptyMap(), codes.codes)
+    }
+
+  private fun legacyCourses(match: LegacyMatch): Map<String, String> =
+    match.courses.entries.associate { (old, new) -> old.toString() to new.toString() }
+
+  private fun instructorIds(db: Connection): List<String> = buildList {
+    db.query(
+      "SELECT DISTINCT instructor_id FROM instructors WHERE instructor_id IS NOT NULL ORDER BY 1"
+    ) {
+      add(it.getString(1))
+    }
+  }
+
+  /** How many codes [book] has, and their lengths. */
+  private fun codeReport(book: Codebook): String {
+    val lengths = book.rows.map { it.code.length }
+    return if (lengths.isEmpty()) "0"
+    else "${lengths.size} of ${lengths.min()} to ${lengths.max()} characters"
+  }
+
+  /**
+   * Fails if any code [published] gave is missing from [codes] or now has another number or ID: the
+   * ledgers are only appended to, so published codes keep leading where they did.
+   */
+  private fun checkPublishedCodes(published: Connection, codes: CodeLedgers) {
+    for ((table, id, rows) in
+      listOf(
+        Triple("course_codes", "assigned_course_id", codes.courses),
+        Triple("instructor_codes", "instructor_id", codes.instructors),
+      )) {
+      val exists =
+        published.prepareStatement("SELECT 1 FROM sqlite_master WHERE name = ?").use {
+          it.setString(1, table)
+          it.executeQuery().use { r -> r.next() }
+        }
+      if (!exists) continue
+      val publishedRows = buildList {
+        published.query("SELECT number, $id, code FROM $table") {
+          add(CodeRow(it.getInt(1), it.getString(2), it.getString(3)))
+        }
+      }
+      val changed = Codebooks.changed(publishedRows, rows)
+      check(changed.isEmpty()) {
+        "${changed.size} published codes in $table changed or went away, such as " +
+          "${changed.first()}. The ledgers in codes/ are only appended to."
+      }
     }
   }
 
@@ -75,16 +161,27 @@ object Build {
    * Writes the courses, with the report's title and, when the catalog has it, the full title, and
    * their offerings.
    */
-  private fun writeCourses(db: Connection, courses: List<Course>, fullTitles: Map<UUID, String>) {
+  private fun writeCourses(
+    db: Connection,
+    courses: List<Course>,
+    fullTitles: Map<UUID, String>,
+    codes: Codebook,
+  ) {
     db.execute(
       "CREATE TABLE courses (course_id TEXT PRIMARY KEY, course_number TEXT, title TEXT, " +
-        "full_title TEXT)",
+        "full_title TEXT, code TEXT NOT NULL UNIQUE)",
       "CREATE TABLE course_offerings (course_offering_id TEXT PRIMARY KEY, course_id TEXT, " +
         "term_code INTEGER, course_number TEXT, title TEXT)",
       "CREATE INDEX course_offerings_course ON course_offerings (course_id)",
     )
-    db.batch("INSERT INTO courses VALUES (?, ?, ?, ?)", courses) { c ->
-      listOf(c.id.toString(), c.number.toString(), c.title, fullTitles[c.id])
+    db.batch("INSERT INTO courses VALUES (?, ?, ?, ?, ?)", courses) { c ->
+      listOf(
+        c.id.toString(),
+        c.number.toString(),
+        c.title,
+        fullTitles[c.id],
+        codes.canonical.getValue(c.id.toString()),
+      )
     }
     db.batch(
       "INSERT INTO course_offerings VALUES (?, ?, ?, ?, ?)",
@@ -178,6 +275,33 @@ object Build {
     return unlinked
   }
 
+  /**
+   * Writes `course_codes` and `instructor_codes`, every code and the current ID it leads to, and an
+   * instructor's own code on their `instructors` rows. A course's own code is on its row already.
+   */
+  private fun writeCodes(db: Connection, courses: Codebook, instructors: Codebook) {
+    db.execute(
+      "CREATE TABLE course_codes (code TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE, " +
+        "assigned_course_id TEXT NOT NULL, course_id TEXT NOT NULL REFERENCES courses) " +
+        "WITHOUT ROWID",
+      "CREATE TABLE instructor_codes (code TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE, " +
+        "instructor_id TEXT NOT NULL) WITHOUT ROWID",
+      "ALTER TABLE instructors ADD COLUMN code TEXT",
+    )
+    db.batch("INSERT INTO course_codes VALUES (?, ?, ?, ?)", courses.rows) { r ->
+      listOf(r.code, r.number, r.id, courses.targets.getValue(r.code))
+    }
+    db.batch("INSERT INTO instructor_codes VALUES (?, ?, ?)", instructors.rows) { r ->
+      listOf(r.code, r.number, r.id)
+    }
+    db.batch(
+      "UPDATE instructors SET code = ? WHERE instructor_id = ?",
+      instructors.canonical.entries.toList(),
+    ) { (id, code) ->
+      listOf(code, id)
+    }
+  }
+
   private fun writeLegacyIds(db: Connection, match: LegacyMatch) {
     db.execute("CREATE TABLE legacy_ids (legacy_id TEXT PRIMARY KEY, kind TEXT, id TEXT)")
     val rows =
@@ -191,14 +315,18 @@ object Build {
 
 /**
  * Indexes the API's lookups that course-data's indexes don't serve: the course offerings of a term
- * in order, a current ID's legacy IDs, and the teachings of a listing's section number, which a
- * grade row joins to credit its instructors. Without them each reads a whole table, or every
- * teaching of a listing for each of its grade rows.
+ * in order, a current ID's legacy IDs, the teachings of a listing's section number, which a grade
+ * row joins to credit its instructors, an instructor by code, and a listing's offerings, newest
+ * first, which a link like `/courses/psych-202` resolves through. Without them each reads a whole
+ * table, or every teaching of a listing for each of its grade rows.
  */
 private fun writeLookupIndexes(db: Connection) =
   db.execute(
     "CREATE INDEX course_offerings_term ON course_offerings (term_code, course_offering_id)",
     "CREATE INDEX legacy_ids_id ON legacy_ids (id, kind)",
+    "CREATE UNIQUE INDEX instructors_code ON instructors (code)",
+    "CREATE INDEX offerings_listing ON offerings " +
+      "(subject_code, course_number, term_code DESC, course_offering_id)",
     "CREATE INDEX teachings_section ON teachings " +
       "(term_code, subject_code, course_number, section, instructor_id)",
   )

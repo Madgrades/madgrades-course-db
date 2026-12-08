@@ -40,3 +40,17 @@ message Synonyms {
 message SynonymGroup {
   repeated string words = 1;
 }
+
+// config/short_codes.textproto: how courses' and instructors' permanent numbers are encoded as the
+// short codes in their URLs. Changing any of it would change published codes, which the build
+// refuses, so it's set once.
+message ShortCodes {
+  // Required. The characters codes are made of, as given to Sqids, which shuffles them.
+  string alphabet = 1;
+
+  // Required. The shortest a code is; Sqids pads shorter ones.
+  int32 min_length = 2;
+
+  // Words no code may contain, on top of Sqids' own blocklist.
+  repeated string blocklist = 3;
+}

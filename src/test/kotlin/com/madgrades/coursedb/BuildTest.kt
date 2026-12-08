@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import java.nio.file.Path
 import java.util.UUID
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
 class BuildTest {
@@ -13,7 +14,7 @@ class BuildTest {
   private val output by lazy { dir.resolve("madgrades.sqlite") }
 
   private fun build(legacy: List<LegacyOffering> = emptyList(), splits: List<Split> = emptyList()) =
-    Build.run(input.path, output, legacy, splits)
+    Build.run(input.path, output, legacy, splits, codesFor(input.path, legacy, splits))
 
   private fun query(sql: String) = CourseDataDb.open(output).use { rows(it, sql) }
 
@@ -56,6 +57,7 @@ class BuildTest {
       output,
       emptyList(),
       emptyList(),
+      codesFor(input.path),
       catalog =
         Catalog(
           courseTitles = mapOf(Listing("600", 222) to "Calculus and Analytic Geometry 2"),
@@ -185,11 +187,133 @@ class BuildTest {
           "INDEX legacy_ids_id",
         "SELECT instructor_id FROM teachings WHERE term_code = 1222 AND subject_code = '320' " +
           "AND course_number = 561 AND section = '001'" to "COVERING INDEX teachings_section",
+        "SELECT instructor_id FROM instructors WHERE code = 'x'" to "INDEX instructors_code",
+        "SELECT course_offering_id FROM offerings WHERE subject_code = '320' " +
+          "AND course_number = '561' ORDER BY term_code DESC LIMIT 1" to
+          "COVERING INDEX offerings_listing",
       )
     for ((sql, index) in lookups) {
       val plan = query("EXPLAIN QUERY PLAN $sql").joinToString { it.last().orEmpty() }
       assertThat(plan).contains(index)
       assertThat(plan).doesNotContain("TEMP B-TREE")
     }
+  }
+
+  @Test
+  fun `writes every code, a retired one leading to the course that replaced it`() {
+    input
+      .offerings("1222,266,561,2,ML,320-561,", "1222,320,561,1,ML,320-561,")
+      .instructors("0000000001,ALICE")
+    val oldCourse = UUID(0, 1)
+    val legacy =
+      listOf(
+        LegacyOffering(
+          1222,
+          561,
+          listOf("320"),
+          LegacyIds.offering(1222, 561, listOf("320")),
+          oldCourse,
+        )
+      )
+    val course = LegacyIds.course(561, ml.id).toString()
+    val codes =
+      CodeLedgers(
+        SHORT_CODES,
+        listOf(
+          CodeRow(1, "$oldCourse", SHORT_CODES.encode(1)),
+          CodeRow(2, course, SHORT_CODES.encode(2)),
+        ),
+        listOf(CodeRow(1, "0000000001", SHORT_CODES.encode(1))),
+      )
+    val report = Build.run(input.path, output, legacy, emptyList(), codes)
+
+    assertThat(query("SELECT code FROM courses")).containsExactly(listOf(SHORT_CODES.encode(2)))
+    assertThat(
+        query("SELECT code, number, assigned_course_id, course_id FROM course_codes ORDER BY 2")
+      )
+      .containsExactly(
+        listOf(SHORT_CODES.encode(1), "1", "$oldCourse", course),
+        listOf(SHORT_CODES.encode(2), "2", course, course),
+      )
+      .inOrder()
+    assertThat(query("SELECT instructor_id, code FROM instructors"))
+      .containsExactly(listOf("0000000001", SHORT_CODES.encode(1)))
+    assertThat(query("SELECT code, number, instructor_id FROM instructor_codes"))
+      .containsExactly(listOf(SHORT_CODES.encode(1), "1", "0000000001"))
+    assertThat(report)
+      .contains("Codes: 2 of 4 to 4 characters for courses, 1 of 4 to 4 characters for instructors")
+  }
+
+  @Test
+  fun `fails when a course has no code`() {
+    input.offerings("1222,320,561,1,ML,320-561,")
+
+    val e =
+      assertThrows<IllegalStateException> {
+        Build.run(
+          input.path,
+          output,
+          emptyList(),
+          emptyList(),
+          CodeLedgers(SHORT_CODES, emptyList(), emptyList()),
+        )
+      }
+    assertThat(e).hasMessageThat().contains("Run assign-codes")
+  }
+
+  @Test
+  fun `fails when a published code changed`() {
+    input.offerings("1222,320,561,1,ML,320-561,").instructors("0000000001,ALICE")
+    val published = dir.resolve("published.sqlite")
+    Build.run(input.path, published, emptyList(), emptyList(), codesFor(input.path))
+    val renumbered =
+      CourseDataDb(dir.resolve("renumbered.sqlite"))
+        .offerings("1222,320,561,1,ML,320-561,")
+        .instructors("0000000000,BOB", "0000000001,ALICE")
+
+    val e =
+      assertThrows<IllegalStateException> {
+        Build.run(
+          renumbered.path,
+          output,
+          emptyList(),
+          emptyList(),
+          codesFor(renumbered.path),
+          published = published,
+        )
+      }
+    assertThat(e).hasMessageThat().contains("published codes in instructor_codes changed")
+    Build.run(
+      renumbered.path,
+      output,
+      emptyList(),
+      emptyList(),
+      codesFor(input.path).let {
+        it.copy(instructors = it.instructors + CodeRow(2, "0000000000", SHORT_CODES.encode(2)))
+      },
+      published = published,
+    )
+  }
+
+  @Test
+  fun `lists each course's latest term's listings, the one most students took first`() {
+    input
+      .subjects("266,COMP SCI,COMPUTER SCIENCES,", "320,E C E,ELECTRICAL ENGINEERING,")
+      .offerings(
+        "1084,320,561,,Accel,320-561,",
+        "1222,266,561,2,ML,320-561,",
+        "1222,320,561,1,ML,320-561,",
+      )
+      .grades("1222,266,561,001,5,0,0,0,0,0,0", "1222,320,561,001,9,0,0,0,0,0,0")
+    build(splits = emptyList())
+
+    assertThat(
+        query(
+          "SELECT l.position, l.subject_code FROM course_listings l " +
+            "JOIN courses c USING (course_id) ORDER BY l.position"
+        )
+      )
+      .containsExactly(listOf("0", "320"), listOf("1", "266"))
+      .inOrder()
   }
 }
