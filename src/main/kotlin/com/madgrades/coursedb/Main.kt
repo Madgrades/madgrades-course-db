@@ -66,6 +66,15 @@ class BuildCommand : Callable<Int> {
   @Option(names = ["--nicknames"], description = ["Default: \${DEFAULT-VALUE}."])
   var nicknames: Path = Path.of("config/nicknames.textproto")
 
+  @Option(names = ["--aefis-courses"], description = ["Default: \${DEFAULT-VALUE}."])
+  var aefisCourses: Path = Path.of("catalog/aefis_courses.csv")
+
+  @Option(names = ["--subject-areas"], description = ["Default: \${DEFAULT-VALUE}."])
+  var subjectAreas: Path = Path.of("catalog/subject_areas.csv")
+
+  @Option(names = ["--guide-subjects"], description = ["Default: \${DEFAULT-VALUE}."])
+  var guideSubjects: Path = Path.of("catalog/guide_subjects.csv")
+
   override fun call(): Int {
     print(
       Build.run(
@@ -76,6 +85,7 @@ class BuildCommand : Callable<Int> {
         Synonyms.read(courseSynonyms),
         Synonyms.read(nicknames),
         published,
+        Catalog.read(aefisCourses, subjectAreas, guideSubjects),
       )
     )
     return 0
@@ -189,9 +199,10 @@ class SearchCommand : Callable<Int> {
         "coalesce(s.abbreviation, o.subject_code) AS subject " +
         "FROM course_offerings co JOIN offerings o USING (course_offering_id) " +
         "LEFT JOIN subjects s USING (subject_code) WHERE co.course_id = c.course_id " +
-        "ORDER BY subject)) || ' ' || course_number || ' ' || title " +
+        "ORDER BY subject)) || ' ' || course_number || ' ' || coalesce(full_title, title) " +
         "FROM courses c WHERE course_id = ?"
-    const val SUBJECT = "SELECT abbreviation || ' ' || name FROM subjects WHERE subject_code = ?"
+    const val SUBJECT =
+      "SELECT abbreviation || ' ' || coalesce(display_name, name) FROM subjects WHERE subject_code = ?"
     const val INSTRUCTOR = "SELECT name FROM instructors WHERE instructor_id = ?"
   }
 }

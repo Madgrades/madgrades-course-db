@@ -24,7 +24,7 @@ class SearchTest {
   @AfterEach fun close() = db?.close() ?: Unit
 
   /** Builds from [input] and opens a [Search] of the result, mapping IDs back to names. */
-  private fun search(): Search {
+  private fun search(catalog: Catalog = Catalog()): Search {
     val output = dir.resolve("madgrades.sqlite")
     Build.run(
       input.path,
@@ -33,6 +33,7 @@ class SearchTest {
       emptyList(),
       Synonyms(listOf(listOf("ii", "2", "two"), listOf("intro", "introduction"))),
       Synonyms(listOf(listOf("James", "Jim"), listOf("Gary", "Gar"))),
+      catalog = catalog,
     )
     db = CourseDataDb.open(output)
     return Search(db!!)
@@ -169,6 +170,25 @@ class SearchTest {
     assertThat(search.subjects("compsci")).containsExactly("266")
     assertThat(search.subjects("computer")).containsExactly("266", "320")
     assertThat(search.subjects("cs")).containsExactly("266")
+  }
+
+  @Test
+  fun `finds courses and subjects by their full names and their reports' names`() {
+    input.offerings("1222,600,234,1,Calc--Functns of Variables,600-234,")
+    val search =
+      search(
+        Catalog(
+          courseTitles = mapOf(Listing("600", 234) to "Calculus--Functions of Several Variables"),
+          subjectNamesByAbbreviation = mapOf("E C E" to "Electrical and Computer Engineering"),
+          subjectNamesByCode = mapOf("448" to "History and Historiography"),
+        )
+      )
+
+    assertThat(titles(search.courses("several"))).containsExactly("Calc--Functns of Variables")
+    assertThat(titles(search.courses("functns"))).containsExactly("Calc--Functns of Variables")
+    assertThat(search.subjects("historiography")).containsExactly("448")
+    assertThat(search.subjects("history")).containsExactly("448")
+    assertThat(search.subjects("electrical")).containsExactly("320")
   }
 
   @Test

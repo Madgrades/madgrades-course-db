@@ -45,14 +45,19 @@ object SearchIndex {
       numbers[it.getString(1)] = it.getString(2)
     }
     db.query(
-      "SELECT DISTINCT co.course_id, s.abbreviation, s.name FROM course_offerings co " +
-        "JOIN offerings o USING (course_offering_id) JOIN subjects s USING (subject_code)"
+      "SELECT DISTINCT co.course_id, s.abbreviation, s.name, s.display_name " +
+        "FROM course_offerings co JOIN offerings o USING (course_offering_id) " +
+        "JOIN subjects s USING (subject_code)"
     ) { r ->
       subjects
         .getOrPut(r.getString(1)) { sortedSetOf() }
-        .addAll(subjectWords(r.getString(2), r.getString(3)))
+        .addAll(subjectWords(r.getString(2), r.getString(3), r.getString(4)))
     }
-    db.query("SELECT DISTINCT course_id, title FROM course_offerings WHERE title != ''") { r ->
+    // Every report title and the full title, so a course is found by either's words.
+    db.query(
+      "SELECT DISTINCT course_id, title FROM course_offerings WHERE title != '' " +
+        "UNION SELECT course_id, full_title FROM courses WHERE full_title IS NOT NULL"
+    ) { r ->
       titles.getOrPut(r.getString(1)) { sortedSetOf() }.add(r.getString(2))
     }
     db.batch("INSERT INTO course_search VALUES (?, ?, ?, ?, ?)", numbers.keys.toList()) { id ->
@@ -64,15 +69,18 @@ object SearchIndex {
 
   private fun writeSubjects(db: Connection, synonyms: Synonyms) {
     val rows = mutableListOf<List<String>>()
-    db.query("SELECT subject_code, abbreviation, name FROM subjects ORDER BY subject_code") { r ->
+    db.query(
+      "SELECT subject_code, abbreviation, name, display_name FROM subjects ORDER BY subject_code"
+    ) { r ->
       val abbreviation = r.getString(2).orEmpty()
-      val name = r.getString(3).orEmpty()
+      val names = listOfNotNull(r.getString(3), r.getString(4))
+      val name = distinctWords(names)
       rows.add(
         listOf(
           r.getString(1),
           "$abbreviation ${compact(abbreviation)}",
           name,
-          synonyms.aliases(name) + " " + initials(name),
+          synonyms.aliases(name) + " " + names.map(::initials).distinct().joinToString(" "),
         )
       )
     }
@@ -90,12 +98,16 @@ object SearchIndex {
 
   /**
    * The words a subject is searched by: its abbreviation, also without spaces ("COMP SCI" and
-   * "compsci"), its name, and its name's initials ("cs" for Computer Sciences).
+   * "compsci"), its names, and their initials ("cs" for Computer Sciences).
    */
-  private fun subjectWords(abbreviation: String?, name: String?): List<String> =
-    listOfNotNull(abbreviation, abbreviation?.let(::compact), name, name?.let(::initials)).filter {
-      it.isNotBlank()
-    }
+  private fun subjectWords(
+    abbreviation: String?,
+    name: String?,
+    displayName: String?,
+  ): List<String> =
+    (listOfNotNull(abbreviation, abbreviation?.let(::compact)) +
+        listOfNotNull(name, displayName).flatMap { listOf(it, initials(it)) })
+      .filter { it.isNotBlank() }
 
   /**
    * The words of [texts], each once, so a course renamed several times doesn't rank higher for the
