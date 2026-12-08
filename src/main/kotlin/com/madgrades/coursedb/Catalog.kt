@@ -3,37 +3,59 @@ package com.madgrades.coursedb
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** A course's listing as the Guide names it, by subject abbreviation such as `COMP SCI`. */
+data class GuideListing(val abbreviation: String, val courseNumber: Int)
+
 /**
  * Full, proper-case names from the catalog snapshots in `catalog/`, which the grade reports only
  * have abbreviated or in capitals.
  *
- * [courseTitles] are by listing, [subjectNamesByAbbreviation] from the Guide and
- * [subjectNamesByCode] from the old extractor's subject list.
+ * [courseTitles] are the AEFIS export's of 2018 by listing, and [courseDescriptions] its
+ * descriptions, [guideCourseTitles] the Guide's current titles in the capitals it prints them in,
+ * [subjectNamesByAbbreviation] from the Guide and [subjectNamesByCode] from the old extractor's
+ * subject list.
  */
 class Catalog(
   val courseTitles: Map<Listing, String> = emptyMap(),
+  val courseDescriptions: List<String> = emptyList(),
+  val guideCourseTitles: Map<GuideListing, String> = emptyMap(),
   val subjectNamesByAbbreviation: Map<String, String> = emptyMap(),
   val subjectNamesByCode: Map<String, String> = emptyMap(),
 ) {
   companion object {
     /**
-     * Reads the AEFIS course export, the old extractor's subject areas and the Guide's subjects. A
-     * listing the export names differently in different rows has no title.
+     * Reads the AEFIS course export, the Guide's courses, the old extractor's subject areas and the
+     * Guide's subjects. A listing a snapshot names differently in different rows has no title.
      */
-    fun read(aefisCourses: Path, subjectAreas: Path, guideSubjects: Path): Catalog {
-      val titles =
-        readCsv(aefisCourses)
-          .mapNotNull { row ->
-            val number = row.getValue("Course Number").trim().toIntOrNull()
-            val name = clean(row.getValue("Name"))
-            if (number == null || name.isEmpty()) null
-            else Listing(row.getValue("Dept Code").trim(), number) to name
-          }
-          .groupBy({ it.first }, { it.second })
-          .mapNotNull { (listing, names) -> names.distinct().singleOrNull()?.let { listing to it } }
-          .toMap()
+    fun read(
+      aefisCourses: Path,
+      guideCourses: Path,
+      subjectAreas: Path,
+      guideSubjects: Path,
+    ): Catalog {
+      val aefis = readCsv(aefisCourses)
+      val titles = aefis.mapNotNull { row ->
+        val number = row.getValue("Course Number").trim().toIntOrNull()
+        val name = clean(row.getValue("Name"))
+        if (number == null || name.isEmpty()) null
+        else Listing(row.getValue("Dept Code").trim(), number) to name
+      }
+      // A course's code lists its cross-listed subjects and then its number: "COMP SCI/L I S 102".
+      val guideTitles =
+        readCsv(guideCourses).flatMap { row ->
+          val code = clean(row.getValue("course"))
+          val number = code.substringAfterLast(' ').toIntOrNull()
+          val title = clean(row.getValue("title"))
+          if (number == null || title.isEmpty()) emptyList()
+          else
+            code.substringBeforeLast(' ').split('/').map {
+              GuideListing(clean(it), number) to title
+            }
+        }
       return Catalog(
-        titles,
+        unambiguous(titles),
+        aefis.map { it.getValue("Description") }.filter { it.isNotBlank() },
+        unambiguous(guideTitles),
         readCsv(guideSubjects).associate {
           clean(it.getValue("abbreviation")) to clean(it.getValue("name"))
         },
@@ -42,6 +64,13 @@ class Catalog(
         },
       )
     }
+
+    /** Each key's value, leaving out keys with several. */
+    private fun <K> unambiguous(pairs: List<Pair<K, String>>): Map<K, String> =
+      pairs
+        .groupBy({ it.first }, { it.second })
+        .mapNotNull { (key, values) -> values.distinct().singleOrNull()?.let { key to it } }
+        .toMap()
 
     private fun clean(text: String) = text.trim().replace(Regex("\\s+"), " ")
   }
