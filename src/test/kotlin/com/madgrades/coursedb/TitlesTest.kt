@@ -32,6 +32,58 @@ class TitlesTest {
   }
 
   @Test
+  fun `reads an apostrophe inside a word as part of it, and plurals as shortening singulars`() {
+    assertThat(Titles.abbreviates("Finc'l Life Skills", "Financial Life Skills")).isTrue()
+    assertThat(
+        Titles.abbreviates(
+          "Intro-Artificl Neural Ntwrks",
+          "Introduction to Artificial Neural Network and Fuzzy Systems",
+        )
+      )
+      .isTrue()
+    assertThat(Titles.abbreviates("Ntwrks", "Networks")).isTrue()
+    assertThat(Titles.abbreviates("Sets", "Seminar")).isFalse()
+  }
+
+  @Test
+  fun `prefers the Guide's current title, in the case UW's titles write its words`() {
+    val law862 = Listing("528", 862)
+    val c =
+      course(
+        offering(1182, 862, "528", title = "Legl Assist Institutionalized"),
+        offering(1264, 862, "528", title = "Legl Assist Incarcerated Ppl"),
+      )
+    val catalog =
+      Catalog(
+        courseTitles =
+          mapOf(
+            law862 to "Legal Assistance to Institutionalized Persons",
+            Listing("528", 900) to "Law and People",
+          ),
+        guideCourseTitles =
+          mapOf(GuideListing("LAW", 862) to "LEGAL ASSISTANCE TO INCARCERATED PEOPLE"),
+      )
+
+    assertThat(Titles.fullTitles(listOf(c), catalog, mapOf("528" to "LAW")).values)
+      .containsExactly("Legal Assistance to Incarcerated People")
+    // Without the Guide's listing, the 2018 title is from before the rename.
+    assertThat(Titles.fullTitles(listOf(c), catalog).values).isEmpty()
+  }
+
+  @Test
+  fun `falls back to the export when a Guide title has a word no title writes`() {
+    val c = course(offering(1264, 222, "600", title = "Calc&Analytic Geom 2"))
+    val catalog =
+      Catalog(
+        courseTitles = mapOf(math222 to "Calculus and Analytic Geometry 2"),
+        guideCourseTitles = mapOf(GuideListing("MATH", 222) to "CALCULUS AND ZORPTIC GEOMETRY 2"),
+      )
+
+    assertThat(Titles.fullTitles(listOf(c), catalog, mapOf("600" to "MATH")).values)
+      .containsExactly("Calculus and Analytic Geometry 2")
+  }
+
+  @Test
   fun `doesn't match words out of order or with other first letters`() {
     assertThat(Titles.abbreviates("Organic Chemistry I", "Introductory Organic Chemistry"))
       .isFalse()
@@ -129,8 +181,10 @@ class TitlesTest {
   }
 
   @Test
-  fun `gives a course without a title or catalog row no full title`() {
+  fun `titles an untitled course only from a catalog of when it was offered`() {
     assertThat(fullTitle(course(offering(1252, 222, "600")), math222 to "Calculus")).isNull()
+    assertThat(fullTitle(course(offering(1182, 222, "600")), math222 to "Calculus"))
+      .isEqualTo("Calculus")
     assertThat(fullTitle(course(offering(1252, 222, "600", title = "Calculus")))).isNull()
   }
 

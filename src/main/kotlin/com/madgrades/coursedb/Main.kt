@@ -69,6 +69,9 @@ class BuildCommand : Callable<Int> {
   @Option(names = ["--aefis-courses"], description = ["Default: \${DEFAULT-VALUE}."])
   var aefisCourses: Path = Path.of("catalog/aefis_courses.csv")
 
+  @Option(names = ["--guide-courses"], description = ["Default: \${DEFAULT-VALUE}."])
+  var guideCourses: Path = Path.of("catalog/guide_courses.csv")
+
   @Option(names = ["--subject-areas"], description = ["Default: \${DEFAULT-VALUE}."])
   var subjectAreas: Path = Path.of("catalog/subject_areas.csv")
 
@@ -85,7 +88,7 @@ class BuildCommand : Callable<Int> {
         Synonyms.read(courseSynonyms),
         Synonyms.read(nicknames),
         published,
-        Catalog.read(aefisCourses, subjectAreas, guideSubjects),
+        Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects),
       )
     )
     return 0

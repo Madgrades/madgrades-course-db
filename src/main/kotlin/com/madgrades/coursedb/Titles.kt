@@ -14,31 +14,116 @@ object Titles {
    */
   val EXPORT_TERMS = 1172..1192
 
-  /** Each course's full title, by course ID, for the courses that have one. */
-  fun fullTitles(courses: List<Course>, catalog: Catalog): Map<UUID, String> =
-    courses.mapNotNull { c -> fullTitle(c, catalog.courseTitles)?.let { c.id to it } }.toMap()
+  /**
+   * The terms around the Guide snapshot of December 2026, fall 2023 to spring 2027. A course titled
+   * the same in these terms as now has the title the Guide lists.
+   */
+  val GUIDE_TERMS = 1242..1274
 
   /**
-   * [course]'s full title: the catalog's title of one of its listings that is the full form of the
-   * course's current title. A catalog title counts when the current title abbreviates it, or when
-   * the course had its current title around the export and most of its words are in the catalog
-   * title, since some report titles shorten words past recognizing ("Neural Base Comm") or drop
-   * words. The second test is limited to courses not renamed since the export, so a catalog title
-   * from before a rename isn't used. When several listings' titles count, the one the current title
-   * spells out word for word wins, and otherwise none does.
+   * How closely a catalog title fits a course's report title, best first: spelled out word for
+   * word, abbreviated, or most words alike (see [fullTitle]).
    */
-  fun fullTitle(course: Course, titles: Map<Listing, String>): String? {
+  enum class Fit {
+    SPELLED_OUT,
+    ABBREVIATED,
+    RESEMBLED,
+  }
+
+  /**
+   * Each course's full title, by course ID, for the courses that have one: the best fitting of the
+   * Guide's current titles, in the case UW's own titles and descriptions write its words, and the
+   * AEFIS export's, the Guide's when they fit as well. [abbreviations] are subjects' abbreviations
+   * by code, which the Guide names listings by.
+   */
+  fun fullTitles(
+    courses: List<Course>,
+    catalog: Catalog,
+    abbreviations: Map<String, String> = emptyMap(),
+  ): Map<UUID, String> {
+    val casing =
+      Casing(
+        catalog.courseTitles.values + courses.flatMap { c -> c.offerings.map { it.title } },
+        catalog.courseDescriptions,
+      )
+    val codes = abbreviations.entries.groupBy({ it.value }, { it.key })
+    val guideTitles =
+      catalog.guideCourseTitles.entries
+        .flatMap { (listing, title) ->
+          codes[listing.abbreviation].orEmpty().map { Listing(it, listing.courseNumber) to title }
+        }
+        .toMap()
+    return courses
+      .mapNotNull { c ->
+        val listings = c.offerings.flatMap { it.listings }.distinct()
+        val own = c.offerings.map { it.title } + listings.mapNotNull { catalog.courseTitles[it] }
+        val cased =
+          listings
+            .mapNotNull { l -> guideTitles[l]?.let { casing.of(it, own) }?.let { l to it } }
+            .toMap()
+        val guide = fits(c, cased, GUIDE_TERMS)
+        val export = fits(c, catalog.courseTitles, EXPORT_TERMS)
+        best(listOf(guide, export))?.let { c.id to it }
+      }
+      .toMap()
+  }
+
+  /**
+   * [course]'s full title from one catalog of around [terms], as [fullTitles] picks it with only
+   * that catalog.
+   */
+  fun fullTitle(
+    course: Course,
+    titles: Map<Listing, String>,
+    terms: IntRange = EXPORT_TERMS,
+  ): String? = best(listOf(fits(course, titles, terms)))
+
+  /**
+   * The title of the best [Fit] any catalog has, the first catalog's when several do, if that
+   * catalog has only one title that fits that well. Cross-listings can give several.
+   */
+  private fun best(catalogs: List<Map<Fit, List<String>>>): String? {
+    for (fit in Fit.entries) {
+      val titles = catalogs.firstNotNullOfOrNull { it[fit] } ?: continue
+      return titles.singleOrNull()
+    }
+    return null
+  }
+
+  /**
+   * The titles a catalog of around [terms] gives [course]'s listings that are the full form of the
+   * course's current title, by how well they fit. A catalog title fits when the current title
+   * spells it out, or abbreviates it, or when the course had its current title in [terms] and most
+   * of its words are in the catalog title, since some report titles shorten words past recognizing
+   * ("Neural Base Comm") or drop words. The last is limited to courses not renamed since the
+   * catalog, so a catalog title from before a rename isn't used. A course the reports never titled
+   * takes its listings' one catalog title, as spelled out, if it was offered in [terms].
+   */
+  private fun fits(
+    course: Course,
+    titles: Map<Listing, String>,
+    terms: IntRange,
+  ): Map<Fit, List<String>> {
     val title = course.title
-    if (title.isEmpty()) return null
-    val unchanged = course.offerings.any { it.termCode in EXPORT_TERMS && it.title == title }
-    val candidates =
-      course.offerings
-        .flatMap { it.listings }
-        .distinct()
-        .mapNotNull { titles[it] }
-        .distinct()
-        .filter { abbreviates(title, it) || (unchanged && resembles(title, it)) }
-    return candidates.singleOrNull() ?: candidates.singleOrNull { tokens(it) == tokens(title) }
+    val listed =
+      course.offerings.flatMap { it.listings }.distinct().mapNotNull { titles[it] }.distinct()
+    if (title.isEmpty()) {
+      val only = listed.singleOrNull()
+      return if (only != null && course.offerings.any { it.termCode in terms })
+        mapOf(Fit.SPELLED_OUT to listOf(only))
+      else emptyMap()
+    }
+    val unchanged = course.offerings.any { it.termCode in terms && it.title == title }
+    return listed
+      .mapNotNull { full ->
+        when {
+          tokens(full) == tokens(title) -> Fit.SPELLED_OUT
+          abbreviates(title, full) -> Fit.ABBREVIATED
+          unchanged && resembles(title, full) -> Fit.RESEMBLED
+          else -> null
+        }?.let { it to full }
+      }
+      .groupBy({ it.first }, { it.second })
   }
 
   /**
@@ -100,15 +185,29 @@ object Titles {
       .flatMap { group -> group.map { it to group.first() } }
       .toMap()
 
-  /** [text]'s words, lowercase, with "&" as "and" and numbers as digits. */
-  private fun tokens(text: String) = words(text.replace("&", " and ")).map { NUMBERS[it] ?: it }
+  /**
+   * [text]'s words, lowercase, with "&" as "and" and numbers as digits. An apostrophe inside a word
+   * is dropped, not a break, so "Finc'l" is one word.
+   */
+  private fun tokens(text: String) =
+    words(text.replace("&", " and ").replace(APOSTROPHES, "")).map { NUMBERS[it] ?: it }
 
+  private val APOSTROPHES = Regex("(?<=\\p{L})['\u2019](?=\\p{L})")
+
+  /**
+   * Whether [word] is [full] or a shortening of it: the same first letter and its letters in order.
+   * A plural shortens a singular ("Ntwrks" for "Network"), as the reports sometimes write.
+   */
   private fun shortens(word: String, full: String): Boolean {
     if (word == full) return true
     if (word[0] != full[0] || word[0].isDigit()) return false
     var k = 0
     for (c in full) if (k < word.length && c == word[k]) k++
-    return k == word.length
+    return k == word.length ||
+      (word.length > 2 &&
+        word.endsWith('s') &&
+        !full.endsWith('s') &&
+        shortens(word.dropLast(1), full))
   }
 
   private fun sharesStart(word: String, full: String): Boolean {

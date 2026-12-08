@@ -46,7 +46,11 @@ object Build {
       db.autoCommit = false
       val courses = Courses.group(Offerings.read(db), splits)
       val match = LegacyMatches.match(legacy, courses)
-      val fullTitles = Titles.fullTitles(courses, catalog)
+      val abbreviations = mutableMapOf<String, String>()
+      db.query("SELECT subject_code, abbreviation FROM subjects WHERE abbreviation IS NOT NULL") {
+        abbreviations[it.getString(1)] = it.getString(2)
+      }
+      val fullTitles = Titles.fullTitles(courses, catalog, abbreviations)
       writeCourses(db, courses, fullTitles)
       val displayNames = writeDisplayNames(db, catalog)
       linkOfferings(db, courses)

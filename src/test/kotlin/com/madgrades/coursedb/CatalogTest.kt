@@ -44,6 +44,15 @@ class CatalogTest {
             "MATH,x,Nothing,,600,MATH\n" +
             "MATH,1,,,600,MATH\n",
         ),
+        write(
+          "guide-courses.csv",
+          "course,title\n" +
+            "COMP SCI/L I S 102,INTRODUCTION TO  COMPUTING\n" +
+            "L I S/COMP SCI 102,INTRODUCTION TO COMPUTING\n" +
+            "MATH 699,READING\n" +
+            "MATH 699,RESEARCH\n" +
+            "MATH,NO NUMBER\n",
+        ),
         write("areas.csv", "Code,Abbreviation,Subject Area\r\n476,HORT,Horticulture\r\n"),
         write("guide.csv", "abbreviation,name\nL I S,Library and Information Studies\n"),
       )
@@ -54,6 +63,14 @@ class CatalogTest {
         "The Practice of Industrial Engineering",
         Listing("600", 222),
         "Calculus 2",
+      )
+    assertThat(catalog.courseDescriptions).containsExactly("About, it")
+    assertThat(catalog.guideCourseTitles)
+      .containsExactly(
+        GuideListing("COMP SCI", 102),
+        "INTRODUCTION TO COMPUTING",
+        GuideListing("L I S", 102),
+        "INTRODUCTION TO COMPUTING",
       )
     assertThat(catalog.subjectNamesByCode).containsExactly("476", "Horticulture")
     assertThat(catalog.subjectNamesByAbbreviation)
