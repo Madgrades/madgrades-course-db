@@ -101,19 +101,24 @@ class BuildCommand : Callable<Int> {
   var guideSubjects: Path = Path.of("catalog/guide_subjects.csv")
 
   override fun call(): Int {
-    print(
-      Build.run(
-        inputs.database,
-        output,
-        LegacyOfferings.read(inputs.legacyIds),
-        Splits.read(inputs.splits),
-        inputs.codes(),
-        Synonyms.read(courseSynonyms),
-        Synonyms.read(nicknames),
-        published,
-        Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects),
-      )
-    )
+    val report =
+      try {
+        Build.run(
+          inputs.database,
+          output,
+          LegacyOfferings.read(inputs.legacyIds),
+          Splits.read(inputs.splits),
+          inputs.codes(),
+          Synonyms.read(courseSynonyms),
+          Synonyms.read(nicknames),
+          published,
+          Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects),
+        )
+      } catch (e: MissingCodes) {
+        System.err.println(e.message)
+        return MissingCodes.EXIT_CODE
+      }
+    print(report)
     return 0
   }
 }

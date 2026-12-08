@@ -46,7 +46,7 @@ class CodebooksTest {
   @Test
   fun `fails when a current ID has no code`() {
     val e =
-      assertThrows<IllegalStateException> {
+      assertThrows<MissingCodes> {
         Codebooks.resolve(listOf(row(1, "a")), setOf("a", "b"), emptyMap(), SHORT_CODES)
       }
 

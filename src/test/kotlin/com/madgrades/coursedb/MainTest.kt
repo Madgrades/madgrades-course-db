@@ -103,8 +103,9 @@ class MainTest {
   fun `build fails until assign-codes gives every course a code`() {
     val output = dir.resolve("madgrades.sqlite")
 
+    // A distinct exit code, so CI knows assign-codes is the fix.
     assertThat(CommandLine(MadgradesCourseDb()).execute("build", *inputs, "-o", "$output"))
-      .isNotEqualTo(0)
+      .isEqualTo(MissingCodes.EXIT_CODE)
     assertThat(run("assign-codes", *inputs))
       .isEqualTo("Added 2 course codes to ${codes[1]} and 0 instructor codes to ${codes[3]}\n")
     assertThat(run("assign-codes", *inputs))
@@ -155,7 +156,7 @@ class MainTest {
         CommandLine(MadgradesCourseDb())
           .execute("build", *inputs, "-o", "$output", "--published", "$published")
       )
-      .isNotEqualTo(0)
+      .isEqualTo(1)
     assertThat(run("retire", *inputs, "--published", "$published"))
       .isEqualTo("Added 1 legacy offerings to ${inputs[3]}\n")
     // The published course's code now leads to the course that replaced it, which needs none.

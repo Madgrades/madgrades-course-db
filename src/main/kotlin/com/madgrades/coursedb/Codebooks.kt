@@ -11,6 +11,16 @@ data class Codebook(
 )
 
 /**
+ * A build's current IDs that have no code yet. It's the one build failure `assign-codes` fixes, so
+ * `build` exits with [EXIT_CODE] for it and CI can tell it from the others.
+ */
+class MissingCodes(message: String) : IllegalStateException(message) {
+  companion object {
+    const val EXIT_CODE = 3
+  }
+}
+
+/**
  * Gives courses and instructors permanent numbers and resolves their codes. A number is given once
  * and never changes or goes away: when a course's ID is replaced, its old row's code leads to the
  * course that replaced it, through the legacy IDs.
@@ -38,8 +48,8 @@ object Codebooks {
    * lead to it.
    *
    * @throws IllegalStateException when a row's code isn't its number's, the rows aren't numbered 1,
-   *   2, 3 and so on, an ID has two rows, a row's ID is neither current nor legacy, or a current ID
-   *   has no code: `assign-codes` adds them.
+   *   2, 3 and so on, an ID has two rows, or a row's ID is neither current nor legacy.
+   * @throws MissingCodes when a current ID has no code: `assign-codes` adds them.
    */
   fun resolve(
     rows: List<CodeRow>,
@@ -73,8 +83,10 @@ object Codebooks {
       canonical.putIfAbsent(targets.getValue(row.code), row.code)
     }
     val uncoded = ids.filter { it !in canonical }
-    check(uncoded.isEmpty()) {
-      "${uncoded.size} IDs have no code, such as ${uncoded.first()}. Run assign-codes to add them."
+    if (uncoded.isNotEmpty()) {
+      throw MissingCodes(
+        "${uncoded.size} IDs have no code, such as ${uncoded.first()}. Run assign-codes to add them."
+      )
     }
     return Codebook(rows, targets, canonical)
   }
