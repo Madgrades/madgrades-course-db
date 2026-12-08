@@ -58,6 +58,34 @@ class AggregatesTest {
   }
 
   @Test
+  fun `counts a cross-listed section as one grade report`() {
+    val input =
+      CourseDataDb(dir.resolve("cross-listed.sqlite"))
+        .offerings(
+          "1222,266,577,1,Algorithms,266-577,offer_numbers",
+          "1222,600,577,1,Algorithms,266-577,offer_numbers",
+        )
+        .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
+        .grades(
+          // Section 001's students are split between the two listings; 001 and 301 are two reports.
+          "1222,266,577,001,3,0,0,0,0,0,0,,1",
+          "1222,600,577,001,1,0,0,0,0,0,0,,1",
+          "1222,266,577,001,2,0,0,0,0,0,0,301,1",
+        )
+    val built = dir.resolve("cross-listed-madgrades.sqlite")
+    Build.run(input.path, built, emptyList(), emptyList())
+    CourseDataDb.open(built).use {
+      assertThat(rows(it, "SELECT graded, grade_reports FROM course_grades"))
+        .containsExactly(listOf("6", "2"))
+      assertThat(
+          rows(it, "SELECT subject_code, grade_reports FROM subject_grades ORDER BY subject_code")
+        )
+        .containsExactly(listOf("266", "2"), listOf("600", "1"))
+        .inOrder()
+    }
+  }
+
+  @Test
   fun `totals each subject's grade rows`() {
     assertThat(query("SELECT subject_code, graded FROM subject_grades ORDER BY subject_code"))
       .containsExactly(listOf("266", "6"), listOf("560", "0"), listOf("999", "0"))
