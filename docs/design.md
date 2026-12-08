@@ -58,7 +58,7 @@ Instructors are identified by their employee ID, and subjects by their code.
 - A `course_offering_id` on `grades` rows. Grade reports have no offer number, so a grade row links through its subject and number, or, when that subject and number is in several offerings in its term, through its section's offer number. The few grade rows neither decides stay unlinked: 21 of 556,041.
 - `legacy_ids`, mapping each replaced course and course offering ID to its current one.
 - `course_grades`, `subject_grades` and `instructor_grades`, the totals the explore pages sort and filter: how many A to F grades were given, from how many grade rows, and their GPA. Every course, subject and instructor has a row, with 0, 0 and no GPA when it has no grades, and each table has a covering index for each way the API sorts it (`graded`, `gpa` and the exact average per grade row, each ascending and descending, then by key), so the API pages any sort by scanning an index, however deep the page, and counts a list from one table. `subjects` and `instructors` get unique indexes on their keys, so a query that joins them to their totals without reading them skips the join. Redacted rows have no counts and don't count. An instructor is credited with a grade row when they teach any section of its listing with its section number, once however many such sections they teach, so a lecture and a lab with the same number count once.
-- The course and instructor pages' materialized views, `mv_course`, `mv_course_terms`, `mv_course_instructors`, `mv_course_instructor_terms`, `mv_instructor`, `mv_instructor_terms` and `mv_instructor_courses`, with `mv_schema`, [below](#materialized-views).
+- The course, instructor and subject pages' materialized views, `mv_course`, `mv_course_terms`, `mv_course_instructors`, `mv_course_instructor_terms`, `mv_instructor`, `mv_instructor_terms`, `mv_instructor_courses`, `mv_subject`, `mv_subject_terms` and `mv_subject_courses`, with `mv_schema`, [below](#materialized-views).
 - `course_search`, `subject_search` and `instructor_search`, the FTS5 search tables.
 - Indexes for the API's lookups that course-data's don't serve: `offerings` by `course_offering_id` with `subject_code`, so an offering's subjects are read from the index; `course_offerings` by term; `legacy_ids` by current ID; and `teachings` by listing and section number, which a grade row joins to credit its instructors, rather than every teaching of its listing.
 
@@ -84,12 +84,17 @@ Counts are the grade report's full distribution, as `grades` has it: how many st
 | `mv_instructor` | instructor | the instructor's counts and first and last terms (NULL when never credited); every instructor has a row |
 | `mv_instructor_terms` | instructor, term | the instructor's counts each term they're credited in: the instructor page's GPA over time |
 | `mv_instructor_courses` | instructor, course | each course they're credited with a grade row of, with their counts and first and last terms in it: the instructor page's course list, and `mv_course_instructors` keyed the other way round |
+| `mv_subject` | subject | the subject's counts from the grade rows listed under it, and their first and last terms (NULL without any); every subject has a row |
+| `mv_subject_terms` | subject, term | its counts each term it has grade rows in: the subject page's GPA over time |
+| `mv_subject_courses` | subject, course | each course with an offering listed under the subject, with the course's own A to F total, grade reports and GPA, as the explore pages list a subject's courses; an index per sort the subject page uses (graded, GPA and average per grade report, each ascending and descending, then by course), so a page of a subject's courses is one key range |
 
 On the 2026-12-08 release they hold 14,319, 236,986, 87,028 and 344,925 rows, add about 50 MB (424 to 474 MB, both vacuumed), and take about 5 s to write and 14 s to check. The course page reads them in under a millisecond: 0.1 ms for PSYCH 202 and 0.6 ms for 990 Research, whose 763 instructors are the largest list.
 
 The instructor views hold 32,048, 154,784 and 87,028 rows and add about 22 MB more (474 to 496 MB). All the views together take about 7 s to write and 11 s to check. The few grade rows without a course offering (19 on the 2026-12-08 release) count toward their instructors' `mv_instructor` and `mv_instructor_terms`, as they do in `instructor_grades`, but toward no course. The check compares the instructor views with their recomputation both ways, with `instructor_grades`, and `mv_instructor_courses` with `mv_course_instructors`.
 
-The same pattern serves the pages not built yet: the explore lists filtered by instructor or subject, and the subject page.
+The subject views hold 212, 10,517 and 16,973 rows (at most 419 courses for a subject) and add about 7 MB more (496 to 503 MB). All the views together take about 8 s to write and 13 s to check. The check compares the subject views with their recomputation both ways, `mv_subject` with `subject_grades`, and each subject course's totals with `mv_course`.
+
+
 
 ### Titles and subject names
 
