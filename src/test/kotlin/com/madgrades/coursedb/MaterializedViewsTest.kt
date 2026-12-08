@@ -39,10 +39,11 @@ class MaterializedViewsTest {
           "1222,560,302,1,A1,LEC,001,3",
         )
         .grades(
-          // 1222 001: 2 A and 2 B. 002: 1 AB and 1 F. 1224 001: 3 C. 1232: offered, no grades.
+          // 1222 001: 2 A and 2 B. 002: 1 AB and 1 F. 1224 001: 3 C and 2 S. 1232: offered, no
+          // grades.
           "1222,266,300,001,2,0,2,0,0,0,0",
           "1222,266,300,002,0,1,0,0,0,0,1",
-          "1224,266,300,001,0,0,0,0,3,0,0",
+          "1224,266,300,001,0,0,0,0,3,0,0,2,0,0,0,0,0,0,0,0",
           "1222,560,302,001,,,,,,,",
         )
     output = dir.resolve("madgrades.sqlite")
@@ -64,13 +65,15 @@ class MaterializedViewsTest {
   fun `totals each course, with zeros for one without grades`() {
     assertThat(
         query(
-          "SELECT c.course_number, a, ab, b, bc, c, d, f FROM mv_course " +
+          "SELECT c.course_number, a_count, ab_count, b_count, bc_count, c_count, d_count, " +
+            "f_count, s_count, grade_reports FROM mv_course " +
             "JOIN courses c USING (course_id) ORDER BY 1"
         )
       )
       .containsExactly(
-        listOf("300", "2", "1", "2", "0", "3", "0", "1"),
-        listOf("302", "0", "0", "0", "0", "0", "0", "0"),
+        listOf("300", "2", "1", "2", "0", "3", "0", "1", "2", "3"),
+        // Its one grade row is redacted: no grade reports.
+        listOf("302", "0", "0", "0", "0", "0", "0", "0", "0", "0"),
       )
       .inOrder()
   }
@@ -79,14 +82,15 @@ class MaterializedViewsTest {
   fun `lists every term a course was offered in, graded or not`() {
     assertThat(
         query(
-          "SELECT term_code, a, ab, b, c, f FROM mv_course_terms " +
+          "SELECT term_code, a_count, ab_count, b_count, c_count, f_count, s_count, " +
+            "grade_reports FROM mv_course_terms " +
             "WHERE course_id = '${course("300")}' ORDER BY term_code"
         )
       )
       .containsExactly(
-        listOf("1222", "2", "1", "2", "0", "1"),
-        listOf("1224", "0", "0", "0", "3", "0"),
-        listOf("1232", "0", "0", "0", "0", "0"),
+        listOf("1222", "2", "1", "2", "0", "1", "0", "2"),
+        listOf("1224", "0", "0", "0", "3", "0", "2", "1"),
+        listOf("1232", "0", "0", "0", "0", "0", "0", "0"),
       )
       .inOrder()
   }
@@ -95,14 +99,15 @@ class MaterializedViewsTest {
   fun `credits each instructor of a section number once, by term`() {
     assertThat(
         query(
-          "SELECT instructor_id, term_code, a, ab, b, c, f FROM mv_course_instructor_terms " +
+          "SELECT instructor_id, term_code, a_count, ab_count, b_count, c_count, f_count, " +
+            "s_count, grade_reports FROM mv_course_instructor_terms " +
             "WHERE course_id = '${course("300")}' ORDER BY 1, 2"
         )
       )
       .containsExactly(
-        listOf("1", "1222", "2", "0", "2", "0", "0"),
-        listOf("1", "1224", "0", "0", "0", "3", "0"),
-        listOf("2", "1222", "2", "1", "2", "0", "1"),
+        listOf("1", "1222", "2", "0", "2", "0", "0", "0", "1"),
+        listOf("1", "1224", "0", "0", "0", "3", "0", "2", "1"),
+        listOf("2", "1222", "2", "1", "2", "0", "1", "0", "2"),
       )
       .inOrder()
   }
@@ -111,16 +116,16 @@ class MaterializedViewsTest {
   fun `lists each course's instructors with their totals and terms`() {
     assertThat(
         query(
-          "SELECT c.course_number, instructor_id, display_name, a, c, first_term_code, " +
-            "last_term_code FROM mv_course_instructors JOIN courses c USING (course_id) " +
+          "SELECT c.course_number, instructor_id, display_name, a_count, c_count, " +
+            "grade_reports, first_term_code, last_term_code FROM mv_course_instructors JOIN courses c USING (course_id) " +
             "ORDER BY 1, 2"
         )
       )
       .containsExactly(
-        listOf("300", "1", "ONE", "2", "3", "1222", "1224"),
-        listOf("300", "2", "TWO", "2", "0", "1222", "1222"),
+        listOf("300", "1", "ONE", "2", "3", "2", "1222", "1224"),
+        listOf("300", "2", "TWO", "2", "0", "2", "1222", "1222"),
         // Credited with a redacted row: listed, with no grades.
-        listOf("302", "3", "", "0", "0", "1222", "1222"),
+        listOf("302", "3", "", "0", "0", "0", "1222", "1222"),
       )
       .inOrder()
   }
@@ -146,13 +151,30 @@ class MaterializedViewsTest {
   fun `fails when a view disagrees with the canonical tables`() {
     CourseDataDb.open(output).use { db ->
       db.execute(
-        "UPDATE mv_course_terms SET a = a + 1 WHERE term_code = 1224",
+        "UPDATE mv_course_terms SET a_count = a_count + 1 WHERE term_code = 1224",
         "UPDATE mv_course_instructors SET last_term_code = 1232 WHERE instructor_id = '2'",
       )
       val error = assertThrows(IllegalStateException::class.java) { MaterializedViews.check(db) }
       assertThat(error).hasMessageThat().contains("course terms whose counts differ")
       assertThat(error).hasMessageThat().contains("course instructors whose counts or terms differ")
       assertThat(error).hasMessageThat().doesNotContain("instructor terms")
+    }
+  }
+
+  @Test
+  fun `fails when a view is missing rows`() {
+    CourseDataDb.open(output).use { db ->
+      db.execute(
+        "DELETE FROM mv_course_instructor_terms WHERE instructor_id = '1'",
+        "DELETE FROM mv_course_instructors WHERE instructor_id = '1'",
+        "DELETE FROM mv_course_terms WHERE term_code = 1232",
+      )
+      val error = assertThrows(IllegalStateException::class.java) { MaterializedViews.check(db) }
+      assertThat(error)
+        .hasMessageThat()
+        .contains("course instructor terms whose counts differ from the grade rows")
+      assertThat(error).hasMessageThat().contains("differ from instructor_grades")
+      assertThat(error).hasMessageThat().contains("offerings without their term")
     }
   }
 }

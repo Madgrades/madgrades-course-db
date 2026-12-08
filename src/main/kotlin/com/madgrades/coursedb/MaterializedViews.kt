@@ -11,17 +11,19 @@ import java.sql.Connection
  *
  * Each view holds what the page shows for one selection, keyed by that selection, so the API reads
  * it by primary key or a key prefix:
- * - `mv_course`, by course: the course's A to F counts.
+ * - `mv_course`, by course: the course's counts.
  * - `mv_course_terms`, by course and term: every term the course was offered in, with its counts
  *   that term (all 0 when it has none). It's also the page's GPA over time and its term list.
  * - `mv_course_instructors`, by course and instructor: each instructor credited with a grade row of
  *   the course, with their name, counts and first and last terms. It's also the instructor list.
- * - `mv_course_instructor_terms`, by course, instructor and term: an instructor's counts each term,
- *   and by course and term through `mv_course_instructor_terms_term`, a term's instructors.
+ * - `mv_course_instructor_terms`, by course, instructor and term: an instructor's counts each term.
  *
- * Counts are of grade rows with counts (redacted rows have none). An instructor is credited with a
- * grade row as [Aggregates] credits it: when they teach a section of its listing with its number,
- * once. A term's counts are of every offering of the course in it.
+ * Counts are the grade report's: how many students got each grade, A to F and S, U, CR, N, P, I,
+ * NW, NR and other, as `{grade}_count`, and `grade_reports`, how many grade rows had counts
+ * (redacted rows have none), so a page can tell no grade reports from reports without A to F
+ * grades. An instructor is credited with a grade row as [Aggregates] credits it: when they teach a
+ * section of its listing with its number, once. A term's counts are of every offering of the course
+ * in it.
  */
 object MaterializedViews {
   /**
@@ -30,15 +32,32 @@ object MaterializedViews {
    */
   const val SCHEMA_VERSION = 1
 
-  private val LETTERS = listOf("a", "ab", "b", "bc", "c", "d", "f")
+  /** The grades that count toward a GPA. */
+  private val A_TO_F = listOf("a", "ab", "b", "bc", "c", "d", "f")
 
-  /** The counts' columns, each a count of students. */
-  private val COUNT_COLUMNS = LETTERS.joinToString(", ") { "$it INTEGER NOT NULL CHECK ($it >= 0)" }
+  /** The grades of a grade report, each with a `{grade}_count` column in `grades` and the views. */
+  private val GRADES = A_TO_F + listOf("s", "u", "cr", "n", "p", "i", "nw", "nr", "other")
 
-  /** The counts' columns, summed from grade rows `g`; 0 when none have counts. */
-  private val SUMS = LETTERS.joinToString(", ") { "coalesce(sum(g.${it}_count), 0) AS $it" }
+  /** The views' count columns: each grade's, then `grade_reports`. */
+  private val COUNTS = GRADES.map { "${it}_count" } + "grade_reports"
 
-  private val LETTER_LIST = LETTERS.joinToString(", ")
+  private val COUNT_LIST = COUNTS.joinToString(", ")
+
+  private val COUNT_COLUMNS = COUNTS.joinToString(", ") { "$it INTEGER NOT NULL CHECK ($it >= 0)" }
+
+  /** The counts summed from grade rows `g`, all 0 when there are none. */
+  private val SUMS =
+    (GRADES.map { "coalesce(sum(g.${it}_count), 0)" } + "count(g.a_count)").joinToString(", ")
+
+  /** The counts summed from view rows `t`. */
+  private val VIEW_SUMS = COUNTS.joinToString(", ") { "sum(t.$it)" }
+
+  /** How many A to F grades, the grades that count toward a GPA, a view's row has. */
+  private val GRADED = A_TO_F.joinToString(" + ") { "${it}_count" }
+
+  private val GPA =
+    "(a_count * 4.0 + ab_count * 3.5 + b_count * 3.0 + bc_count * 2.5 + c_count * 2.0 + " +
+      "d_count * 1.0) / nullif($GRADED, 0)"
 
   /** The grade rows each instructor is credited with: one row per grade row and instructor. */
   private const val CREDITED =
@@ -65,74 +84,130 @@ object MaterializedViews {
         "instructor_id TEXT NOT NULL REFERENCES instructors (instructor_id), " +
         "term_code INTEGER NOT NULL, $COUNT_COLUMNS, " +
         "PRIMARY KEY (course_id, instructor_id, term_code)) WITHOUT ROWID",
-      // A term's instructors, for the instructor list once a term is chosen.
-      "CREATE INDEX mv_course_instructor_terms_term ON mv_course_instructor_terms " +
-        "(course_id, term_code, instructor_id)",
       "INSERT INTO mv_course_terms SELECT co.course_id, co.term_code, $SUMS " +
         "FROM course_offerings co LEFT JOIN grades g USING (course_offering_id) " +
         "GROUP BY co.course_id, co.term_code",
       "INSERT INTO mv_course SELECT c.course_id, " +
-        LETTERS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
+        COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
         " FROM courses c LEFT JOIN mv_course_terms t USING (course_id) GROUP BY c.course_id",
       "INSERT INTO mv_course_instructor_terms SELECT co.course_id, c.instructor_id, " +
         "co.term_code, $SUMS FROM ($CREDITED) c JOIN grades g ON g.rowid = c.grade_row " +
         "JOIN course_offerings co USING (course_offering_id) " +
         "GROUP BY co.course_id, c.instructor_id, co.term_code",
       "INSERT INTO mv_course_instructors SELECT t.course_id, t.instructor_id, " +
-        "coalesce(i.name, ''), " +
-        LETTERS.joinToString(", ") { "sum(t.$it)" } +
-        ", min(t.term_code), max(t.term_code) FROM mv_course_instructor_terms t " +
-        "JOIN instructors i USING (instructor_id) GROUP BY t.course_id, t.instructor_id",
+        "coalesce(i.name, ''), $VIEW_SUMS, min(t.term_code), max(t.term_code) " +
+        "FROM mv_course_instructor_terms t JOIN instructors i USING (instructor_id) " +
+        "GROUP BY t.course_id, t.instructor_id",
     )
   }
 
+  /** SQL counting the rows in only one of the queries [a] and [b], running each once. */
+  private fun differences(a: String, b: String) =
+    "WITH a AS MATERIALIZED ($a), b AS MATERIALIZED ($b) " +
+      "SELECT (SELECT count(*) FROM (SELECT * FROM a EXCEPT SELECT * FROM b)) " +
+      "+ (SELECT count(*) FROM (SELECT * FROM b EXCEPT SELECT * FROM a))"
+
   /**
-   * Fails unless every view agrees with the canonical tables, recomputed another way: each course's
-   * counts from its grade rows, and from [Aggregates]' totals, each instructor's from the grade
-   * rows they're credited with, and the terms from the course offerings. Run after [write] and
+   * Fails unless every view agrees with the canonical tables. Each view is compared both ways with
+   * a recomputation, so a missing row fails as a wrong one does, and checked against what other
+   * code computes from the same rows: [Aggregates]' totals for each course and instructor, and
+   * bounds that hold between a course's terms and its instructors. Run after [write] and
    * [Aggregates.write], in the same transaction.
    */
   fun check(db: Connection) {
-    val letterSums = LETTERS.joinToString(", ") { "coalesce(sum(${it}_count), 0)" }
-    val graded = LETTERS.joinToString(" + ")
+    val gradeSums =
+      (GRADES.map { "coalesce(sum(${it}_count), 0)" } + "count(a_count)").joinToString(", ")
+    val teachers =
+      "(SELECT DISTINCT term_code, subject_code, course_number, section, instructor_id " +
+        "FROM teachings WHERE instructor_id IS NOT NULL)"
     val checks =
       mapOf(
-        "terms that aren't a course offering's, or offerings without their term" to
-          "SELECT (SELECT count(*) FROM (SELECT course_id, term_code FROM mv_course_terms " +
-            "EXCEPT SELECT course_id, term_code FROM course_offerings)) " +
-            "+ (SELECT count(*) FROM (SELECT course_id, term_code FROM course_offerings " +
-            "EXCEPT SELECT course_id, term_code FROM mv_course_terms))",
-        "courses missing from mv_course" to
-          "SELECT (SELECT count(*) FROM courses) - (SELECT count(*) FROM mv_course)",
+        "course terms that aren't a course offering's, or offerings without their term" to
+          differences(
+            "SELECT course_id, term_code FROM mv_course_terms",
+            "SELECT course_id, term_code FROM course_offerings",
+          ),
         "course terms whose counts differ from their grade rows" to
-          "SELECT count(*) FROM (SELECT course_id, term_code, $LETTER_LIST FROM mv_course_terms " +
-            "EXCEPT SELECT co.course_id, co.term_code, $letterSums FROM course_offerings co " +
-            "LEFT JOIN grades USING (course_offering_id) GROUP BY 1, 2)",
-        "courses whose counts differ from their grade rows" to
-          "SELECT count(*) FROM (SELECT course_id, $LETTER_LIST FROM mv_course EXCEPT " +
-            "SELECT c.course_id, $letterSums FROM courses c LEFT JOIN course_offerings co " +
-            "USING (course_id) LEFT JOIN grades USING (course_offering_id) GROUP BY 1)",
-        "courses whose A to F total or GPA differs from course_grades" to
-          "SELECT count(*) FROM mv_course m JOIN course_grades cg USING (course_id) " +
-            "WHERE ($graded) != cg.graded OR (cg.gpa IS NULL) != (($graded) = 0) " +
-            "OR abs((a * 4.0 + ab * 3.5 + b * 3.0 + bc * 2.5 + c * 2.0 + d * 1.0) " +
-            "/ nullif($graded, 0) - cg.gpa) > 1e-9",
-        "course instructors whose counts or terms differ from their terms' rows" to
-          "SELECT count(*) FROM (SELECT course_id, instructor_id, $LETTER_LIST, first_term_code, " +
-            "last_term_code FROM mv_course_instructors EXCEPT SELECT course_id, instructor_id, " +
-            LETTERS.joinToString(", ") { "sum($it)" } +
-            ", min(term_code), max(term_code) FROM mv_course_instructor_terms GROUP BY 1, 2)",
+          differences(
+            "SELECT course_id, term_code, $COUNT_LIST FROM mv_course_terms",
+            "SELECT co.course_id, co.term_code, $gradeSums FROM course_offerings co " +
+              "LEFT JOIN grades USING (course_offering_id) GROUP BY 1, 2",
+          ),
+        "courses whose counts differ from their terms'" to
+          differences(
+            "SELECT course_id, $COUNT_LIST FROM mv_course",
+            "SELECT c.course_id, " +
+              COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
+              " FROM courses c LEFT JOIN mv_course_terms t USING (course_id) GROUP BY 1",
+          ),
+        "courses whose terms' A to F total, grade reports or GPA differ from course_grades" to
+          "SELECT count(*) FROM course_grades cg LEFT JOIN (SELECT course_id, " +
+            "sum($GRADED) AS graded, sum(grade_reports) AS grade_reports, " +
+            "sum(a_count) AS a_count, sum(ab_count) AS ab_count, sum(b_count) AS b_count, " +
+            "sum(bc_count) AS bc_count, sum(c_count) AS c_count, sum(d_count) AS d_count, " +
+            "sum(f_count) AS f_count FROM mv_course_terms GROUP BY course_id) t " +
+            "USING (course_id) WHERE coalesce(t.graded, 0) != cg.graded " +
+            "OR coalesce(t.grade_reports, 0) != cg.grade_reports " +
+            "OR (cg.gpa IS NULL) != (coalesce(t.graded, 0) = 0) " +
+            "OR abs((t.a_count * 4.0 + t.ab_count * 3.5 + t.b_count * 3.0 + t.bc_count * 2.5 " +
+            "+ t.c_count * 2.0 + t.d_count * 1.0) / nullif(t.graded, 0) - cg.gpa) > 1e-9",
+        "courses whose A to F total, grade reports or GPA differ from course_grades" to
+          "SELECT count(*) FROM course_grades cg LEFT JOIN mv_course m USING (course_id) " +
+            "WHERE m.course_id IS NULL OR ($GRADED) != cg.graded " +
+            "OR m.grade_reports != cg.grade_reports OR (cg.gpa IS NULL) != (($GRADED) = 0) " +
+            "OR abs($GPA - cg.gpa) > 1e-9",
         "course instructor terms whose counts differ from the grade rows they're credited with" to
-          "SELECT count(*) FROM (SELECT course_id, instructor_id, term_code, $LETTER_LIST " +
-            "FROM mv_course_instructor_terms EXCEPT SELECT co.course_id, t.instructor_id, " +
-            "co.term_code, $letterSums FROM course_offerings co " +
-            "JOIN grades g USING (course_offering_id) " +
-            "JOIN (SELECT DISTINCT term_code, subject_code, course_number, section, instructor_id " +
-            "FROM teachings WHERE instructor_id IS NOT NULL) t " +
-            "USING (term_code, subject_code, course_number, section) GROUP BY 1, 2, 3)",
+          differences(
+            "SELECT course_id, instructor_id, term_code, $COUNT_LIST FROM mv_course_instructor_terms",
+            "SELECT co.course_id, t.instructor_id, co.term_code, $gradeSums " +
+              "FROM course_offerings co JOIN grades g USING (course_offering_id) " +
+              "JOIN $teachers t USING (term_code, subject_code, course_number, section) " +
+              "GROUP BY 1, 2, 3",
+          ),
+        "course instructors whose counts or terms differ from their terms' rows" to
+          differences(
+            "SELECT course_id, instructor_id, $COUNT_LIST, first_term_code, last_term_code " +
+              "FROM mv_course_instructors",
+            "SELECT course_id, instructor_id, $VIEW_SUMS, min(term_code), max(term_code) " +
+              "FROM mv_course_instructor_terms t GROUP BY 1, 2",
+          ),
+        // instructor_grades also credits the few grade rows without a course offering, which no
+        // course has, so those are added to the courses' sums.
+        "instructors whose courses' A to F total or grade reports differ from instructor_grades" to
+          differences(
+            "SELECT instructor_id, graded, grade_reports FROM instructor_grades " +
+              "WHERE grade_reports > 0",
+            "SELECT instructor_id, sum(graded), sum(grade_reports) FROM (" +
+              "SELECT instructor_id, $GRADED AS graded, grade_reports FROM mv_course_instructors " +
+              "UNION ALL SELECT t.instructor_id, " +
+              A_TO_F.joinToString(" + ") { "g.${it}_count" } +
+              ", 1 FROM grades g JOIN $teachers t " +
+              "USING (term_code, subject_code, course_number, section) " +
+              "WHERE g.course_offering_id IS NULL AND g.a_count IS NOT NULL) " +
+              "GROUP BY 1 HAVING sum(grade_reports) > 0",
+          ),
+        "course instructor terms with more of a grade than their course that term" to
+          "SELECT count(*) FROM mv_course_instructor_terms it JOIN mv_course_terms ct " +
+            "USING (course_id, term_code) WHERE " +
+            COUNTS.joinToString(" OR ") { "it.$it > ct.$it" },
+        // Every graded row of a course's term credited to an instructor is counted by each of
+        // them, so their sum is at least the term's.
+        "course terms whose graded rows are all credited, with fewer A to F grades across " +
+          "instructors" to
+          "SELECT count(*) FROM mv_course_terms ct WHERE ($GRADED) > (SELECT " +
+            "coalesce(sum(" +
+            A_TO_F.joinToString(" + ") { "it.${it}_count" } +
+            "), 0) FROM mv_course_instructor_terms it WHERE it.course_id = ct.course_id " +
+            "AND it.term_code = ct.term_code) AND NOT EXISTS (SELECT 1 FROM course_offerings co " +
+            "JOIN grades g USING (course_offering_id) WHERE co.course_id = ct.course_id " +
+            "AND co.term_code = ct.term_code AND g.a_count IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM teachings t WHERE t.term_code = g.term_code " +
+            "AND t.subject_code = g.subject_code AND t.course_number = g.course_number " +
+            "AND t.section = g.section AND t.instructor_id IS NOT NULL))",
         "course instructors whose name differs from instructors" to
-          "SELECT count(*) FROM mv_course_instructors m JOIN instructors i USING (instructor_id) " +
-            "WHERE m.display_name != coalesce(i.name, '')",
+          "SELECT count(*) FROM mv_course_instructors m LEFT JOIN instructors i " +
+            "USING (instructor_id) WHERE i.instructor_id IS NULL " +
+            "OR m.display_name != coalesce(i.name, '')",
       )
     val failures = mutableListOf<String>()
     for ((what, sql) in checks) {
