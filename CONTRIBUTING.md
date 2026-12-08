@@ -38,7 +38,7 @@ java -jar target/madgrades-course-db.jar assign-codes --database target/build/co
 
 Run `retire` first when both fail: a course whose ID was replaced keeps its code through its legacy ID, so it needs no new one. `build` checks the published IDs first, and exits with 3 only when missing codes are its sole problem.
 
-On a pull request from a branch of this repository, Dependabot's course-data updates included, CI does this itself: when the only problem is missing codes, it runs `assign-codes`, commits the new rows to the branch and runs CI again on that commit. Its commit job checks that each ledger kept every row byte for byte and only gained rows numbered on from its last. Dependabot stops rebasing a branch someone else has committed to, so if main moves, comment `@dependabot recreate` and CI assigns the codes again. A fork's pull request has to commit the rows itself.
+On a pull request from a branch of this repository, Dependabot's course-data updates included, CI does this itself: when the only problem is missing codes, it runs `assign-codes`, commits the new rows to the branch and runs CI again on that commit, whose result shows on the pull request as the status "CI / build with the new codes". Its commit job checks that each ledger kept every row byte for byte and only gained rows numbered on from its last. Dependabot stops rebasing a branch someone else has committed to, so if main moves, comment `@dependabot recreate` and CI assigns the codes again. A fork's pull request has to commit the rows itself.
 
 `report` prints the ID comparison without writing a database. `search` queries a built database, for checking search results:
 
