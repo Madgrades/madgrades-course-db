@@ -31,6 +31,7 @@ class SearchTest {
       output,
       emptyList(),
       emptyList(),
+      codesFor(input.path),
       Synonyms(listOf(listOf("ii", "2", "two"), listOf("intro", "introduction"))),
       Synonyms(listOf(listOf("James", "Jim"), listOf("Gary", "Gar"))),
       catalog = catalog,

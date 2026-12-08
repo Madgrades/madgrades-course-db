@@ -109,3 +109,17 @@ internal fun rows(db: Connection, sql: String): List<List<String?>> =
       buildList { while (r.next()) add((1..r.metaData.columnCount).map { r.getString(it) }) }
     }
   }
+
+/** The short codes config/short_codes.textproto sets up. */
+internal val SHORT_CODES = ShortCodes.read(Path.of("config/short_codes.textproto"))
+
+/** Code ledgers giving every course and instructor in course-data's database at [input] a code. */
+internal fun codesFor(
+  input: Path,
+  legacy: List<LegacyOffering> = emptyList(),
+  splits: List<Split> = emptyList(),
+): CodeLedgers {
+  val (courses, instructors) =
+    Build.assignCodes(input, legacy, splits, CodeLedgers(SHORT_CODES, emptyList(), emptyList()))
+  return CodeLedgers(SHORT_CODES, courses, instructors)
+}

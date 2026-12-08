@@ -15,7 +15,7 @@ class PublishedIdsTest {
   /** Publishes a build of an offering of E C E 561 in fall 2021. */
   private fun publish() {
     val first = CourseDataDb(dir.resolve("first.sqlite")).offerings("1222,320,561,1,ML,320-561,")
-    Build.run(first.path, published, emptyList(), emptyList())
+    Build.run(first.path, published, emptyList(), emptyList(), codesFor(first.path))
   }
 
   private fun missing(input: CourseDataDb, legacy: List<LegacyOffering> = emptyList()) =
@@ -76,6 +76,7 @@ class PublishedIdsTest {
           dir.resolve("out.sqlite"),
           emptyList(),
           emptyList(),
+          codesFor(input.path),
           published = published,
         )
       }

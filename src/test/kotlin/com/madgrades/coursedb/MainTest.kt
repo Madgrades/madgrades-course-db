@@ -14,6 +14,7 @@ class MainTest {
   @TempDir lateinit var dir: Path
   private lateinit var inputs: Array<String>
   private lateinit var catalog: Array<String>
+  private lateinit var codes: Array<String>
 
   @BeforeEach
   fun writeInputs() {
@@ -32,7 +33,23 @@ class MainTest {
       splits,
       """splits { subject_code: "320" course_number: 561 term_code: 1222 reason: "reused" }""",
     )
-    inputs = arrayOf("--database", "${db.path}", "--legacy-ids", "$legacy", "--splits", "$splits")
+    codes =
+      arrayOf(
+        "--course-codes",
+        "${dir.resolve("courses.csv")}",
+        "--instructor-codes",
+        "${dir.resolve("instructors.csv")}",
+      )
+    inputs =
+      arrayOf(
+        "--database",
+        "${db.path}",
+        "--legacy-ids",
+        "$legacy",
+        "--splits",
+        "$splits",
+        *codes,
+      )
     val aefis = dir.resolve("aefis.csv")
     Files.writeString(
       aefis,
@@ -83,15 +100,31 @@ class MainTest {
   }
 
   @Test
+  fun `build fails until assign-codes gives every course a code`() {
+    val output = dir.resolve("madgrades.sqlite")
+
+    // A distinct exit code, so CI knows assign-codes is the fix.
+    assertThat(CommandLine(MadgradesCourseDb()).execute("build", *inputs, "-o", "$output"))
+      .isEqualTo(MissingCodes.EXIT_CODE)
+    assertThat(run("assign-codes", *inputs))
+      .isEqualTo("Added 2 course codes to ${codes[1]} and 0 instructor codes to ${codes[3]}\n")
+    assertThat(run("assign-codes", *inputs))
+      .isEqualTo("Added 0 course codes to ${codes[1]} and 0 instructor codes to ${codes[3]}\n")
+    run("build", *inputs, "-o", "$output")
+  }
+
+  @Test
   fun `build writes the database and reports on it`() {
     val output = dir.resolve("madgrades.sqlite")
+    run("assign-codes", *inputs)
 
     assertThat(run("build", *inputs, *catalog, "-o", "$output"))
       .isEqualTo(
         summary +
           "Grades without a course offering: 0\n" +
           "Courses with a full title: 1 of 2\n" +
-          "Subjects with a display name: 0 of 0\n"
+          "Subjects with a display name: 0 of 0\n" +
+          "Codes: 2 of 4 to 4 characters for courses, 0 for instructors\n"
       )
     assertThat(Files.exists(output)).isTrue()
   }
@@ -99,6 +132,7 @@ class MainTest {
   @Test
   fun `search prints the top results with their names`() {
     val output = dir.resolve("madgrades.sqlite")
+    run("assign-codes", *inputs)
     run("build", *inputs, *catalog, "-o", "$output")
 
     assertThat(run("search", "--database", "$output", "courses", "learning"))
@@ -113,16 +147,21 @@ class MainTest {
     val first =
       CourseDataDb(dir.resolve("first.sqlite"))
         .offerings("1222,266,561,2,ML,266-561,", "1222,320,561,1,ML,266-561,")
-    run("build", "--database", "${first.path}", "--legacy-ids", inputs[3], "-o", "$published")
+    val firstInputs = arrayOf("--database", "${first.path}", "--legacy-ids", inputs[3], *codes)
+    run("assign-codes", *firstInputs)
+    run("build", *firstInputs, "-o", "$published")
     val output = dir.resolve("madgrades.sqlite")
 
     assertThat(
         CommandLine(MadgradesCourseDb())
           .execute("build", *inputs, "-o", "$output", "--published", "$published")
       )
-      .isNotEqualTo(0)
+      .isEqualTo(1)
     assertThat(run("retire", *inputs, "--published", "$published"))
       .isEqualTo("Added 1 legacy offerings to ${inputs[3]}\n")
+    // The published course's code now leads to the course that replaced it, which needs none.
+    assertThat(run("assign-codes", *inputs))
+      .isEqualTo("Added 1 course codes to ${codes[1]} and 0 instructor codes to ${codes[3]}\n")
     run("build", *inputs, "-o", "$output", "--published", "$published")
   }
 }

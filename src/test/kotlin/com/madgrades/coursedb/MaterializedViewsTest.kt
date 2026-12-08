@@ -54,7 +54,7 @@ class MaterializedViewsTest {
           "1224,560,302,001,1,0,0,0,0,0,0",
         )
     output = dir.resolve("madgrades.sqlite")
-    Build.run(input.path, output, emptyList(), emptyList())
+    Build.run(input.path, output, emptyList(), emptyList(), codesFor(input.path))
   }
 
   private fun query(sql: String) = CourseDataDb.open(output).use { rows(it, sql) }
@@ -296,7 +296,7 @@ class MaterializedViewsTest {
         .grades("1222,266,577,001,3,0,0,0,0,0,0,,1", "1222,600,577,001,1,0,0,0,0,0,0,,1")
     val built = dir.resolve("cross-listed-madgrades.sqlite")
     // The build fails if the views and the totals disagree.
-    Build.run(input.path, built, emptyList(), emptyList())
+    Build.run(input.path, built, emptyList(), emptyList(), codesFor(input.path))
     CourseDataDb.open(built).use {
       assertThat(
           rows(

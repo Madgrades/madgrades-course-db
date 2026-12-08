@@ -41,7 +41,7 @@ class AggregatesTest {
           "1222,560,302,001,,,,,,,",
         )
     output = dir.resolve("madgrades.sqlite")
-    Build.run(input.path, output, emptyList(), emptyList())
+    Build.run(input.path, output, emptyList(), emptyList(), codesFor(input.path))
   }
 
   private fun query(sql: String) = CourseDataDb.open(output).use { rows(it, sql) }
@@ -73,7 +73,7 @@ class AggregatesTest {
           "1222,266,577,001,2,0,0,0,0,0,0,301,1",
         )
     val built = dir.resolve("cross-listed-madgrades.sqlite")
-    Build.run(input.path, built, emptyList(), emptyList())
+    Build.run(input.path, built, emptyList(), emptyList(), codesFor(input.path))
     CourseDataDb.open(built).use {
       assertThat(rows(it, "SELECT graded, grade_reports FROM course_grades"))
         .containsExactly(listOf("6", "2"))
