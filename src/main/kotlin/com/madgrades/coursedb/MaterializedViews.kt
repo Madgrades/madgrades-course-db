@@ -3,11 +3,12 @@ package com.madgrades.coursedb
 import java.sql.Connection
 
 /**
- * The course and instructor pages' materialized views. SQLite has no native materialized views, so
- * each is a table this build fills from the canonical tables (`grades`, `course_offerings`,
- * `teachings`, `instructors`) by SQL, in the same transaction and file that writes them. A release
- * is never written again, so a view can't fall out of sync with what it's derived from, and [check]
- * fails the build if one disagrees with a recomputation from the canonical tables.
+ * The course, instructor and subject pages' materialized views. SQLite has no native materialized
+ * views, so each is a table this build fills from the canonical tables (`grades`,
+ * `course_offerings`, `teachings`, `instructors`) by SQL, in the same transaction and file that
+ * writes them. A release is never written again, so a view can't fall out of sync with what it's
+ * derived from, and [check] fails the build if one disagrees with a recomputation from the
+ * canonical tables.
  *
  * Each view holds what the page shows for one selection, keyed by that selection, so the API reads
  * it by primary key or a key prefix:
@@ -27,6 +28,13 @@ import java.sql.Connection
  *   credited with a grade row of, with their counts and the first and last terms they taught it.
  *   It's the instructor page's course list; where they're credited, its counts are
  *   `mv_course_instructors`' keyed the other way round.
+ * - `mv_subject`, by subject: every subject's counts, from the grade rows listed under it, and the
+ *   first and last terms of those rows (NULL when none).
+ * - `mv_subject_terms`, by subject and term: its counts each term it has grade rows in. It's the
+ *   subject page's GPA over time.
+ * - `mv_subject_courses`, by subject and course: each course with an offering listed under the
+ *   subject, with the course's own A to F total, grade reports and GPA, as the explore pages list a
+ *   subject's courses, and an index for each way the subject page sorts them.
  *
  * Counts are the grade report's: how many students got each grade, A to F and S, U, CR, N, P, I,
  * NW, NR and other, as `{grade}_count`, and `grade_reports`, how many sections' grade reports had
@@ -139,6 +147,19 @@ object MaterializedViews {
         "$COUNT_COLUMNS, first_term_code INTEGER NOT NULL, " +
         "last_term_code INTEGER NOT NULL CHECK (last_term_code >= first_term_code), " +
         "PRIMARY KEY (instructor_id, course_id)) WITHOUT ROWID",
+      "CREATE TABLE mv_subject (subject_code TEXT NOT NULL PRIMARY KEY " +
+        "REFERENCES subjects (subject_code), $COUNT_COLUMNS, first_term_code INTEGER, " +
+        "last_term_code INTEGER, CHECK ((first_term_code IS NULL) = (last_term_code IS NULL)), " +
+        "CHECK (last_term_code >= first_term_code)) WITHOUT ROWID",
+      "CREATE TABLE mv_subject_terms (subject_code TEXT NOT NULL " +
+        "REFERENCES subjects (subject_code), term_code INTEGER NOT NULL, $COUNT_COLUMNS, " +
+        "PRIMARY KEY (subject_code, term_code)) WITHOUT ROWID",
+      "CREATE TABLE mv_subject_courses (subject_code TEXT NOT NULL " +
+        "REFERENCES subjects (subject_code), course_id TEXT NOT NULL REFERENCES courses, " +
+        "graded INTEGER NOT NULL CHECK (graded >= 0), " +
+        "grade_reports INTEGER NOT NULL CHECK (grade_reports >= 0), " +
+        "gpa REAL CHECK ((gpa IS NULL) = (graded = 0)), " +
+        "PRIMARY KEY (subject_code, course_id)) WITHOUT ROWID",
       "INSERT INTO mv_course_terms SELECT co.course_id, co.term_code, $SUMS " +
         "FROM course_offerings co LEFT JOIN grades g USING (course_offering_id) " +
         "GROUP BY co.course_id, co.term_code",
@@ -170,6 +191,30 @@ object MaterializedViews {
         COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
         ", min(t.term_code), max(t.term_code) FROM instructors i " +
         "LEFT JOIN mv_instructor_terms t USING (instructor_id) GROUP BY i.instructor_id",
+      "INSERT INTO mv_subject_terms SELECT g.subject_code, g.term_code, $SUMS FROM grades g " +
+        "GROUP BY g.subject_code, g.term_code",
+      "INSERT INTO mv_subject SELECT s.subject_code, " +
+        COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
+        ", min(t.term_code), max(t.term_code) FROM subjects s " +
+        "LEFT JOIN mv_subject_terms t USING (subject_code) GROUP BY s.subject_code",
+      "INSERT INTO mv_subject_courses SELECT m.subject_code, m.course_id, " +
+        "coalesce(cg.graded, 0), coalesce(cg.grade_reports, 0), cg.gpa FROM (" +
+        "SELECT DISTINCT o.subject_code, co.course_id FROM offerings o " +
+        "JOIN course_offerings co USING (course_offering_id)) m " +
+        "LEFT JOIN course_grades cg USING (course_id)",
+      // The subject page sorts a subject's courses as the API's lists do (each order then the
+      // course ID), so each order reads a key range of its index.
+      "CREATE INDEX mv_subject_courses_graded ON mv_subject_courses " +
+        "(subject_code, graded, course_id)",
+      "CREATE INDEX mv_subject_courses_graded_desc ON mv_subject_courses " +
+        "(subject_code, graded DESC, course_id)",
+      "CREATE INDEX mv_subject_courses_gpa ON mv_subject_courses (subject_code, gpa, course_id)",
+      "CREATE INDEX mv_subject_courses_gpa_desc ON mv_subject_courses " +
+        "(subject_code, gpa DESC, course_id)",
+      "CREATE INDEX mv_subject_courses_average_graded ON mv_subject_courses " +
+        "(subject_code, (coalesce(graded * 1.0 / grade_reports, 0)), course_id)",
+      "CREATE INDEX mv_subject_courses_average_graded_desc ON mv_subject_courses " +
+        "(subject_code, (coalesce(graded * 1.0 / grade_reports, 0)) DESC, course_id)",
     )
   }
 
@@ -312,6 +357,34 @@ object MaterializedViews {
               "JOIN course_offerings co USING (course_offering_id) " +
               "WHERE t.instructor_id IS NOT NULL) t GROUP BY 1, 2",
           ),
+        "subject terms whose counts differ from their grade rows" to
+          differences(
+            "SELECT subject_code, term_code, $COUNT_LIST FROM mv_subject_terms",
+            "SELECT subject_code, term_code, $gradeSums FROM grades g GROUP BY 1, 2",
+          ),
+        "subjects whose counts or terms differ from their terms' rows" to
+          differences(
+            "SELECT subject_code, $COUNT_LIST, first_term_code, last_term_code FROM mv_subject",
+            "SELECT s.subject_code, " +
+              COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
+              ", min(t.term_code), max(t.term_code) FROM subjects s " +
+              "LEFT JOIN mv_subject_terms t USING (subject_code) GROUP BY 1",
+          ),
+        "subjects whose A to F total, grade reports or GPA differ from subject_grades" to
+          "SELECT count(*) FROM subject_grades sg LEFT JOIN mv_subject m USING (subject_code) " +
+            "WHERE m.subject_code IS NULL OR ($GRADED) != sg.graded " +
+            "OR m.grade_reports != sg.grade_reports OR (sg.gpa IS NULL) != (($GRADED) = 0) " +
+            "OR abs($GPA - sg.gpa) > 1e-9",
+        "subject courses that aren't a listing's course, or listings' courses without a row" to
+          differences(
+            "SELECT subject_code, course_id FROM mv_subject_courses",
+            "SELECT DISTINCT o.subject_code, co.course_id FROM course_offerings co " +
+              "JOIN offerings o USING (course_offering_id)",
+          ),
+        "subject courses whose totals differ from the course's" to
+          "SELECT count(*) FROM mv_subject_courses sc JOIN mv_course m USING (course_id) " +
+            "WHERE sc.graded != ($GRADED) OR sc.grade_reports != m.grade_reports " +
+            "OR (sc.gpa IS NULL) != (($GRADED) = 0) OR abs($GPA - sc.gpa) > 1e-9",
         "course instructors whose name differs from instructors" to
           "SELECT count(*) FROM mv_course_instructors m LEFT JOIN instructors i " +
             "USING (instructor_id) WHERE i.instructor_id IS NULL " +

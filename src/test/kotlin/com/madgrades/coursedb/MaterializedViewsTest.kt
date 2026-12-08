@@ -193,6 +193,72 @@ class MaterializedViewsTest {
   }
 
   @Test
+  fun `totals each subject from the grade rows listed under it`() {
+    assertThat(
+        query(
+          "SELECT subject_code, a_count, ab_count, c_count, f_count, s_count, grade_reports, " +
+            "first_term_code, last_term_code FROM mv_subject ORDER BY 1"
+        )
+      )
+      .containsExactly(
+        listOf("266", "2", "1", "3", "1", "2", "3", "1222", "1224"),
+        // A redacted row, and a row without a course offering.
+        listOf("560", "1", "0", "0", "0", "0", "1", "1222", "1224"),
+      )
+      .inOrder()
+    assertThat(
+        query(
+          "SELECT subject_code, term_code, a_count, c_count, grade_reports FROM mv_subject_terms " +
+            "ORDER BY 1, 2"
+        )
+      )
+      .containsExactly(
+        listOf("266", "1222", "2", "0", "2"),
+        listOf("266", "1224", "0", "3", "1"),
+        listOf("560", "1222", "0", "0", "0"),
+        listOf("560", "1224", "1", "0", "1"),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `lists each subject's courses with the course's own totals`() {
+    assertThat(
+        query(
+          "SELECT subject_code, c.course_number, graded, grade_reports, round(gpa, 4) " +
+            "FROM mv_subject_courses JOIN courses c USING (course_id) ORDER BY 1"
+        )
+      )
+      .containsExactly(
+        listOf("266", "300", "9", "3", "2.6111"),
+        listOf("560", "302", "0", "0", null),
+      )
+      .inOrder()
+  }
+
+  @Test
+  fun `reads a subject's courses in each order from an index`() {
+    for (order in
+      listOf(
+        "graded",
+        "graded DESC",
+        "gpa",
+        "gpa DESC",
+        "coalesce(graded * 1.0 / grade_reports, 0)",
+        "coalesce(graded * 1.0 / grade_reports, 0) DESC",
+      )) {
+      val plan =
+        query(
+            "EXPLAIN QUERY PLAN SELECT course_id FROM mv_subject_courses " +
+              "WHERE subject_code = 'x' ORDER BY $order, course_id LIMIT 15"
+          )
+          .joinToString("\n") { it.last().orEmpty() }
+      assertThat(plan).contains("USING COVERING INDEX mv_subject_courses_")
+      assertThat(plan).doesNotContain("TEMP B-TREE")
+    }
+  }
+
+  @Test
   fun `reads a selection by its key`() {
     for (sql in
       listOf(
@@ -205,6 +271,8 @@ class MaterializedViewsTest {
         "SELECT * FROM mv_instructor WHERE instructor_id = 'y'",
         "SELECT * FROM mv_instructor_terms WHERE instructor_id = 'y'",
         "SELECT * FROM mv_instructor_courses WHERE instructor_id = 'y'",
+        "SELECT * FROM mv_subject WHERE subject_code = 'z'",
+        "SELECT * FROM mv_subject_terms WHERE subject_code = 'z'",
       )) {
       val plan = query("EXPLAIN QUERY PLAN $sql").joinToString("\n") { it.last().orEmpty() }
       assertThat(plan).containsMatch("USING (PRIMARY KEY|COVERING INDEX)")
@@ -251,6 +319,7 @@ class MaterializedViewsTest {
         "UPDATE mv_course_terms SET a_count = a_count + 1 WHERE term_code = 1224",
         "UPDATE mv_course_instructors SET last_term_code = 1232 WHERE instructor_id = '2'",
         "UPDATE mv_instructor_courses SET f_count = 0 WHERE instructor_id = '2'",
+        "UPDATE mv_subject_terms SET c_count = 4 WHERE term_code = 1224 AND subject_code = '266'",
       )
       val error = assertThrows(IllegalStateException::class.java) { MaterializedViews.check(db) }
       assertThat(error).hasMessageThat().containsMatch("(?m)^course terms whose counts differ")
@@ -259,6 +328,7 @@ class MaterializedViewsTest {
         .containsMatch("(?m)^course instructors whose counts or terms differ")
       assertThat(error).hasMessageThat().containsMatch("(?m)^instructor courses that differ")
       assertThat(error).hasMessageThat().doesNotContainMatch("(?m)^instructor terms")
+      assertThat(error).hasMessageThat().containsMatch("(?m)^subject terms whose counts differ")
     }
   }
 
@@ -322,5 +392,26 @@ class MaterializedViewsTest {
   fun `fails when mv_instructor_courses is missing a taught course`() {
     val message = failures("DELETE FROM mv_instructor_courses WHERE instructor_id = '4'")
     assertThat(message).containsMatch("(?m)^instructor courses that differ")
+  }
+
+  @Test
+  fun `fails when mv_subject_terms is missing a row`() {
+    val message = failures("DELETE FROM mv_subject_terms WHERE subject_code = '266'")
+    assertThat(message).containsMatch("(?m)^subject terms whose counts differ")
+    assertThat(message).containsMatch("(?m)^subjects whose counts or terms differ")
+  }
+
+  @Test
+  fun `fails when mv_subject is missing a row`() {
+    val message = failures("DELETE FROM mv_subject WHERE subject_code = '266'")
+    assertThat(message).containsMatch("(?m)^subjects whose counts or terms differ")
+    assertThat(message)
+      .containsMatch("(?m)^subjects whose A to F total, grade reports or GPA differ")
+  }
+
+  @Test
+  fun `fails when mv_subject_courses is missing a row`() {
+    val message = failures("DELETE FROM mv_subject_courses WHERE subject_code = '560'")
+    assertThat(message).containsMatch("(?m)^subject courses that aren't a listing's course")
   }
 }
