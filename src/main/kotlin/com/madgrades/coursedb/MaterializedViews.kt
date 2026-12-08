@@ -17,13 +17,16 @@ import java.sql.Connection
  * - `mv_course_instructors`, by course and instructor: each instructor credited with a grade row of
  *   the course, with their name, counts and first and last terms. It's also the instructor list.
  * - `mv_course_instructor_terms`, by course, instructor and term: an instructor's counts each term.
- * - `mv_instructor`, by instructor: every instructor's counts and the first and last terms they're
- *   credited in (NULL when none).
- * - `mv_instructor_terms`, by instructor and term: their counts each term they're credited in. It's
- *   the instructor page's GPA over time.
- * - `mv_instructor_courses`, by instructor and course: each course they're credited with a grade
- *   row of, with their counts and first and last terms in it. It's the instructor page's course
- *   list, and `mv_course_instructors` keyed the other way round.
+ * - `mv_instructor`, by instructor: every instructor's counts and the first and last terms they
+ *   taught (NULL when none).
+ * - `mv_instructor_terms`, by instructor and term: every term they taught a section in, with their
+ *   counts that term (all 0 when it has none, such as a term without grade reports yet), as
+ *   `mv_course_terms` lists every term a course was offered in. It's the instructor page's GPA over
+ *   time.
+ * - `mv_instructor_courses`, by instructor and course: each course they taught a section of or are
+ *   credited with a grade row of, with their counts and the first and last terms they taught it.
+ *   It's the instructor page's course list; where they're credited, its counts are
+ *   `mv_course_instructors`' keyed the other way round.
  *
  * Counts are the grade report's: how many students got each grade, A to F and S, U, CR, N, P, I,
  * NW, NR and other, as `{grade}_count`, and `grade_reports`, how many grade rows had counts
@@ -32,7 +35,8 @@ import java.sql.Connection
  * section of its listing with its number, once. A term's counts are of every offering of the course
  * in it. The few grade rows without a course offering count toward their instructors'
  * `mv_instructor` and `mv_instructor_terms`, as they do toward `instructor_grades`, but toward no
- * course.
+ * course. The instructor views list every term and course an instructor taught a section in, from
+ * `teachings`, with 0 counts where they have no grade reports.
  */
 object MaterializedViews {
   /**
@@ -58,6 +62,15 @@ object MaterializedViews {
   private val SUMS =
     (GRADES.map { "coalesce(sum(g.${it}_count), 0)" } + "count(g.a_count)").joinToString(", ")
 
+  /** [SUMS], each named for its column. */
+  private val NAMED_SUMS =
+    (GRADES.map { "coalesce(sum(g.${it}_count), 0) AS ${it}_count" } +
+        "count(g.a_count) AS grade_reports")
+      .joinToString(", ")
+
+  /** The counts of a left-joined row `s`, 0 without one. */
+  private val JOINED_COUNTS = COUNTS.joinToString(", ") { "coalesce(s.$it, 0)" }
+
   /** The counts summed from view rows `t`. */
   private val VIEW_SUMS = COUNTS.joinToString(", ") { "sum(t.$it)" }
 
@@ -80,6 +93,16 @@ object MaterializedViews {
 
   /** [CREDITED_ANY], of a course offering. */
   private const val CREDITED = "$CREDITED_ANY AND g.course_offering_id IS NOT NULL"
+
+  /** The terms each instructor taught a section in. */
+  private const val TAUGHT_TERMS =
+    "SELECT DISTINCT instructor_id, term_code FROM teachings WHERE instructor_id IS NOT NULL"
+
+  /** The courses each instructor taught a section of, and in which terms. */
+  private const val TAUGHT_COURSES =
+    "SELECT DISTINCT t.instructor_id, co.course_id, t.term_code FROM teachings t " +
+      "JOIN offerings o USING (term_code, subject_code, course_number, offer) " +
+      "JOIN course_offerings co USING (course_offering_id) WHERE t.instructor_id IS NOT NULL"
 
   fun write(db: Connection) {
     db.execute(
@@ -125,13 +148,19 @@ object MaterializedViews {
         "coalesce(i.name, ''), $VIEW_SUMS, min(t.term_code), max(t.term_code) " +
         "FROM mv_course_instructor_terms t JOIN instructors i USING (instructor_id) " +
         "GROUP BY t.course_id, t.instructor_id",
-      "INSERT INTO mv_instructor_terms SELECT c.instructor_id, g.term_code, $SUMS " +
-        "FROM ($CREDITED_ANY) c JOIN grades g ON g.rowid = c.grade_row " +
-        "GROUP BY c.instructor_id, g.term_code",
-      "INSERT INTO mv_instructor_courses SELECT c.instructor_id, co.course_id, $SUMS, " +
-        "min(g.term_code), max(g.term_code) FROM ($CREDITED) c " +
-        "JOIN grades g ON g.rowid = c.grade_row JOIN course_offerings co USING (course_offering_id) " +
-        "GROUP BY c.instructor_id, co.course_id",
+      "INSERT INTO mv_instructor_terms SELECT k.instructor_id, k.term_code, $JOINED_COUNTS " +
+        "FROM ($TAUGHT_TERMS) k LEFT JOIN (SELECT c.instructor_id, g.term_code, $NAMED_SUMS " +
+        "FROM ($CREDITED_ANY) c JOIN grades g ON g.rowid = c.grade_row GROUP BY 1, 2) s " +
+        "USING (instructor_id, term_code)",
+      "INSERT INTO mv_instructor_courses SELECT k.instructor_id, k.course_id, $JOINED_COUNTS, " +
+        "k.first_term_code, k.last_term_code FROM (SELECT instructor_id, course_id, " +
+        "min(term_code) AS first_term_code, max(term_code) AS last_term_code FROM (" +
+        "$TAUGHT_COURSES UNION SELECT c.instructor_id, co.course_id, g.term_code " +
+        "FROM ($CREDITED) c JOIN grades g ON g.rowid = c.grade_row " +
+        "JOIN course_offerings co USING (course_offering_id)) GROUP BY 1, 2) k " +
+        "LEFT JOIN (SELECT c.instructor_id, co.course_id, $NAMED_SUMS FROM ($CREDITED) c " +
+        "JOIN grades g ON g.rowid = c.grade_row JOIN course_offerings co " +
+        "USING (course_offering_id) GROUP BY 1, 2) s USING (instructor_id, course_id)",
       "INSERT INTO mv_instructor SELECT i.instructor_id, " +
         COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
         ", min(t.term_code), max(t.term_code) FROM instructors i " +
@@ -242,11 +271,12 @@ object MaterializedViews {
             "SELECT 1 FROM teachings t WHERE t.term_code = g.term_code " +
             "AND t.subject_code = g.subject_code AND t.course_number = g.course_number " +
             "AND t.section = g.section AND t.instructor_id IS NOT NULL))",
-        "instructor terms whose counts differ from the grade rows they're credited with" to
+        "instructor terms that aren't the terms they taught, with the counts of the grade rows " +
+          "they're credited with" to
           differences(
             "SELECT instructor_id, term_code, $COUNT_LIST FROM mv_instructor_terms",
-            "SELECT t.instructor_id, g.term_code, $gradeSums FROM grades g " +
-              "JOIN $teachers t USING (term_code, subject_code, course_number, section) " +
+            "SELECT t.instructor_id, t.term_code, $gradeSums FROM $teachers t " +
+              "LEFT JOIN grades g USING (term_code, subject_code, course_number, section) " +
               "GROUP BY 1, 2",
           ),
         "instructors whose counts or terms differ from their terms' rows" to
@@ -262,12 +292,21 @@ object MaterializedViews {
             "USING (instructor_id) WHERE m.instructor_id IS NULL OR ($GRADED) != ig.graded " +
             "OR m.grade_reports != ig.grade_reports OR (ig.gpa IS NULL) != (($GRADED) = 0) " +
             "OR abs($GPA - ig.gpa) > 1e-9",
-        "instructor courses that differ from mv_course_instructors" to
+        // Each course an instructor is credited in has mv_course_instructors' row; each other
+        // course they taught a section of has 0 counts.
+        "instructor courses that differ from mv_course_instructors and the courses they taught" to
           differences(
             "SELECT instructor_id, course_id, $COUNT_LIST, first_term_code, last_term_code " +
               "FROM mv_instructor_courses",
-            "SELECT instructor_id, course_id, $COUNT_LIST, first_term_code, last_term_code " +
-              "FROM mv_course_instructors",
+            "SELECT instructor_id, course_id, $VIEW_SUMS, min(first_term_code), " +
+              "max(last_term_code) FROM (SELECT instructor_id, course_id, $COUNT_LIST, " +
+              "first_term_code, last_term_code FROM mv_course_instructors UNION ALL " +
+              "SELECT t.instructor_id, co.course_id, " +
+              COUNTS.joinToString(", ") { "0" } +
+              ", t.term_code, t.term_code FROM teachings t " +
+              "JOIN offerings o USING (term_code, subject_code, course_number, offer) " +
+              "JOIN course_offerings co USING (course_offering_id) " +
+              "WHERE t.instructor_id IS NOT NULL) t GROUP BY 1, 2",
           ),
         "course instructors whose name differs from instructors" to
           "SELECT count(*) FROM mv_course_instructors m LEFT JOIN instructors i " +
