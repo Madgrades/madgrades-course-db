@@ -37,8 +37,9 @@ import java.sql.Connection
  *   subject's courses, and an index for each way the subject page sorts them.
  *
  * Counts are the grade report's: how many students got each grade, A to F and S, U, CR, N, P, I,
- * NW, NR and other, as `{grade}_count`, and `grade_reports`, how many grade rows had counts
- * (redacted rows have none), so a page can tell no grade reports from reports without A to F
+ * NW, NR and other, as `{grade}_count`, and `grade_reports`, how many sections' grade reports had
+ * counts (redacted rows have none), counted as [Aggregates] counts them, with a cross-listed
+ * section's rows as one report, so a page can tell no grade reports from reports without A to F
  * grades. An instructor is credited with a grade row as [Aggregates] credits it: when they teach a
  * section of its listing with its number, once. A term's counts are of every offering of the course
  * in it. The few grade rows without a course offering count toward their instructors'
@@ -51,7 +52,7 @@ object MaterializedViews {
    * The views' schema version, in `mv_schema`. The API refuses a release with an older one, so
    * change it with any change to the views' columns or meaning.
    */
-  const val SCHEMA_VERSION = 1
+  const val SCHEMA_VERSION = 2
 
   /** The grades that count toward a GPA. */
   private val A_TO_F = listOf("a", "ab", "b", "bc", "c", "d", "f")
@@ -66,14 +67,18 @@ object MaterializedViews {
 
   private val COUNT_COLUMNS = COUNTS.joinToString(", ") { "$it INTEGER NOT NULL CHECK ($it >= 0)" }
 
+  /**
+   * How many sections' grade reports with counts the grade rows `g` are, as [Aggregates] counts.
+   */
+  private const val REPORTS =
+    "count(DISTINCT CASE WHEN g.a_count IS NOT NULL THEN ${Aggregates.SECTION} END)"
+
   /** The counts summed from grade rows `g`, all 0 when there are none. */
-  private val SUMS =
-    (GRADES.map { "coalesce(sum(g.${it}_count), 0)" } + "count(g.a_count)").joinToString(", ")
+  private val SUMS = (GRADES.map { "coalesce(sum(g.${it}_count), 0)" } + REPORTS).joinToString(", ")
 
   /** [SUMS], each named for its column. */
   private val NAMED_SUMS =
-    (GRADES.map { "coalesce(sum(g.${it}_count), 0) AS ${it}_count" } +
-        "count(g.a_count) AS grade_reports")
+    (GRADES.map { "coalesce(sum(g.${it}_count), 0) AS ${it}_count" } + "$REPORTS AS grade_reports")
       .joinToString(", ")
 
   /** The counts of a left-joined row `s`, 0 without one. */
@@ -227,8 +232,7 @@ object MaterializedViews {
    * [Aggregates.write], in the same transaction.
    */
   fun check(db: Connection) {
-    val gradeSums =
-      (GRADES.map { "coalesce(sum(${it}_count), 0)" } + "count(a_count)").joinToString(", ")
+    val gradeSums = (GRADES.map { "coalesce(sum(g.${it}_count), 0)" } + REPORTS).joinToString(", ")
     val teachers =
       "(SELECT DISTINCT term_code, subject_code, course_number, section, instructor_id " +
         "FROM teachings WHERE instructor_id IS NOT NULL)"
@@ -243,7 +247,7 @@ object MaterializedViews {
           differences(
             "SELECT course_id, term_code, $COUNT_LIST FROM mv_course_terms",
             "SELECT co.course_id, co.term_code, $gradeSums FROM course_offerings co " +
-              "LEFT JOIN grades USING (course_offering_id) GROUP BY 1, 2",
+              "LEFT JOIN grades g USING (course_offering_id) GROUP BY 1, 2",
           ),
         "courses whose counts differ from their terms'" to
           differences(
@@ -291,11 +295,11 @@ object MaterializedViews {
               "WHERE grade_reports > 0",
             "SELECT instructor_id, sum(graded), sum(grade_reports) FROM (" +
               "SELECT instructor_id, $GRADED AS graded, grade_reports FROM mv_course_instructors " +
-              "UNION ALL SELECT t.instructor_id, " +
+              "UNION ALL SELECT t.instructor_id, sum(" +
               A_TO_F.joinToString(" + ") { "g.${it}_count" } +
-              ", 1 FROM grades g JOIN $teachers t " +
+              "), $REPORTS FROM grades g JOIN $teachers t " +
               "USING (term_code, subject_code, course_number, section) " +
-              "WHERE g.course_offering_id IS NULL AND g.a_count IS NOT NULL) " +
+              "WHERE g.course_offering_id IS NULL AND g.a_count IS NOT NULL GROUP BY 1) " +
               "GROUP BY 1 HAVING sum(grade_reports) > 0",
           ),
         "course instructor terms with more of a grade than their course that term" to
@@ -356,7 +360,7 @@ object MaterializedViews {
         "subject terms whose counts differ from their grade rows" to
           differences(
             "SELECT subject_code, term_code, $COUNT_LIST FROM mv_subject_terms",
-            "SELECT subject_code, term_code, $gradeSums FROM grades GROUP BY 1, 2",
+            "SELECT subject_code, term_code, $gradeSums FROM grades g GROUP BY 1, 2",
           ),
         "subjects whose counts or terms differ from their terms' rows" to
           differences(
