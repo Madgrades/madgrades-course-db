@@ -169,4 +169,27 @@ class BuildTest {
 
     assertThat(query("SELECT section FROM sections")).containsExactly(listOf("001"))
   }
+
+  @Test
+  fun `indexes the API's lookups`() {
+    input.offerings("1222,320,561,1,ML,320-561,").sections("1222,320,561,1,A1,LEC,001")
+    build()
+
+    val lookups =
+      mapOf(
+        "SELECT subject_code FROM offerings WHERE course_offering_id = 'x'" to
+          "COVERING INDEX offerings_course_offering",
+        "SELECT course_offering_id FROM course_offerings WHERE term_code = 1222 " +
+          "ORDER BY term_code DESC, course_offering_id LIMIT 10" to "INDEX course_offerings_term",
+        "SELECT legacy_id FROM legacy_ids WHERE id = 'x' AND kind = 'course'" to
+          "INDEX legacy_ids_id",
+        "SELECT instructor_id FROM teachings WHERE term_code = 1222 AND subject_code = '320' " +
+          "AND course_number = 561 AND section = '001'" to "COVERING INDEX teachings_section",
+      )
+    for ((sql, index) in lookups) {
+      val plan = query("EXPLAIN QUERY PLAN $sql").joinToString { it.last().orEmpty() }
+      assertThat(plan).contains(index)
+      assertThat(plan).doesNotContain("TEMP B-TREE")
+    }
+  }
 }

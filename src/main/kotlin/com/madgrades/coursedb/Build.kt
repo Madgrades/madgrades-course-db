@@ -52,6 +52,7 @@ object Build {
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
       writeLegacyIds(db, match)
+      writeLookupIndexes(db)
       Aggregates.write(db)
       SearchIndex.write(db, courseSynonyms, nicknames)
       db.commit()
@@ -110,7 +111,7 @@ object Build {
   private fun linkOfferings(db: Connection, courses: List<Course>) {
     db.execute(
       "ALTER TABLE offerings ADD COLUMN course_offering_id TEXT",
-      "CREATE INDEX offerings_course_offering ON offerings (course_offering_id)",
+      "CREATE INDEX offerings_course_offering ON offerings (course_offering_id, subject_code)",
     )
     val rows = courses.flatMap { c -> c.offerings.flatMap { o -> o.offers.map { o to it } } }
     db.batch(
@@ -181,6 +182,20 @@ object Build {
     db.batch("INSERT INTO legacy_ids VALUES (?, ?, ?)", rows.sortedBy { it[0] }) { it }
   }
 }
+
+/**
+ * Indexes the API's lookups that course-data's indexes don't serve: the course offerings of a term
+ * in order, a current ID's legacy IDs, and the teachings of a listing's section number, which a
+ * grade row joins to credit its instructors. Without them each reads a whole table, or every
+ * teaching of a listing for each of its grade rows.
+ */
+private fun writeLookupIndexes(db: Connection) =
+  db.execute(
+    "CREATE INDEX course_offerings_term ON course_offerings (term_code, course_offering_id)",
+    "CREATE INDEX legacy_ids_id ON legacy_ids (id, kind)",
+    "CREATE INDEX teachings_section ON teachings " +
+      "(term_code, subject_code, course_number, section, instructor_id)",
+  )
 
 /** Opens the SQLite database at [path] read-only. */
 internal fun readOnly(path: Path): Connection =
