@@ -85,6 +85,13 @@ class BuildOptions {
   @Option(names = ["--guide-subjects"], description = ["Default: \${DEFAULT-VALUE}."])
   var guideSubjects: Path = Path.of("catalog/guide_subjects.csv")
 
+  @Option(
+    names = ["--clean-grades"],
+    description =
+      ["Directory of clean/grades/<term>.csv for fallback provenance. Default: \${DEFAULT-VALUE}."],
+  )
+  var cleanGrades: Path = Path.of("course-data/clean/grades")
+
   fun catalog(): Catalog = Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects)
 }
 
@@ -121,6 +128,7 @@ class BuildCommand : Callable<Int> {
           Synonyms.read(options.nicknames),
           published,
           options.catalog(),
+          cleanGrades = options.cleanGrades,
         )
       } catch (e: MissingCodes) {
         System.err.println(e.message)
@@ -167,6 +175,7 @@ class FixtureCommand : Callable<Int> {
           Synonyms.read(options.nicknames),
           catalog = options.catalog(),
           subset = true,
+          cleanGrades = options.cleanGrades,
         )
       )
     } finally {
