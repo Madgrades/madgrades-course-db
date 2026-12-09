@@ -141,6 +141,10 @@ Courses, subjects and instructors are searched with SQLite's [FTS5](https://www.
 
 Courses match any of a query's words, subjects and instructors all of them. The `search` command runs these queries, for the API to copy.
 
+## End-to-end fixture
+
+The API's and the site's end-to-end tests need a database the API accepts that is small enough to commit. The `fixture` command makes one from `fixture/courses.txt`: course-data's database cut down to those courses, whole, then built by the same `Build.run` as a release. Building it, rather than deleting rows from a release, keeps every derived table (totals, materialized views, search) consistent with its rows and its schema the release's by construction; pull requests check the schema anyway. The build's checks against the full code ledgers run in subset mode, which leaves out the rows of courses and instructors the subset doesn't have rather than failing, so the fixture's codes are the release's. `fixture/README.md` covers its use.
+
 ## Code
 
 Kotlin with the same tooling as madgrades-extractor: Maven, ktfmt, Truth and a 90% coverage floor. Tests pin the ID formulas against published IDs, and golden tests cover the grouping rules and legacy matching.
