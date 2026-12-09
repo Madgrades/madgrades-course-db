@@ -33,6 +33,7 @@ object Build {
     published: Path? = null,
     catalog: Catalog = Catalog(),
     subset: Boolean = false,
+    cleanGrades: Path? = null,
   ): String {
     if (published != null) {
       val missing =
@@ -78,6 +79,7 @@ object Build {
       val displayNames = writeDisplayNames(db, catalog)
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
+      Provenance.ensureAndPopulate(db, cleanGrades)
       writeLegacyIds(db, match)
       writeCodes(db, courseCodes, instructorCodes)
       CourseListings.write(db)
