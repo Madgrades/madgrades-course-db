@@ -45,10 +45,12 @@ object Codebooks {
   /**
    * Resolves [rows] against the current [ids] and the [legacy] IDs that lead to them. An ID's own
    * row gives its code; an ID without one takes the lowest-numbered code of the legacy IDs that
-   * lead to it.
+   * lead to it. With [subset], for a [Fixture] of a few courses, rows whose ID is neither current
+   * nor legacy are left out rather than failing.
    *
    * @throws IllegalStateException when a row's code isn't its number's, the rows aren't numbered 1,
-   *   2, 3 and so on, an ID has two rows, or a row's ID is neither current nor legacy.
+   *   2, 3 and so on, an ID has two rows, or, unless [subset], a row's ID is neither current nor
+   *   legacy.
    * @throws MissingCodes when a current ID has no code: `assign-codes` adds them.
    */
   fun resolve(
@@ -56,6 +58,7 @@ object Codebooks {
     ids: Set<String>,
     legacy: Map<String, String>,
     codes: ShortCodes,
+    subset: Boolean = false,
   ): Codebook {
     rows.forEachIndexed { i, row ->
       check(row.number == i + 1) { "Code ledger row ${i + 1} has number ${row.number}." }
@@ -71,15 +74,18 @@ object Codebooks {
       ?.let { error("${it.first().id} has several codes: ${it.map { r -> r.code }}") }
 
     val targets = LinkedHashMap<String, String>()
+    val kept = mutableListOf<CodeRow>()
     for (row in rows) {
       val target = if (row.id in ids) row.id else legacy[row.id]
+      if (target == null && subset) continue
       checkNotNull(target) {
         "Code ${row.code}'s ${row.id} is neither current nor a legacy ID. Codes never go away."
       }
       targets[row.code] = target
+      kept.add(row)
     }
     val canonical = HashMap<String, String>()
-    for (row in rows.sortedBy { if (it.id in ids) 0 else 1 }) {
+    for (row in kept.sortedBy { if (it.id in ids) 0 else 1 }) {
       canonical.putIfAbsent(targets.getValue(row.code), row.code)
     }
     val uncoded = ids.filter { it !in canonical }
@@ -88,7 +94,7 @@ object Codebooks {
         "${uncoded.size} IDs have no code, such as ${uncoded.first()}. Run assign-codes to add them."
       )
     }
-    return Codebook(rows, targets, canonical)
+    return Codebook(kept, targets, canonical)
   }
 
   /** The rows of a published ledger that [rows] no longer has as they were. */

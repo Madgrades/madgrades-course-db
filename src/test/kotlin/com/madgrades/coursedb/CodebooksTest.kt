@@ -64,6 +64,17 @@ class CodebooksTest {
   }
 
   @Test
+  fun `a subset leaves out the codes of IDs it doesn't have`() {
+    val rows = listOf(row(1, "a"), row(2, "old"), row(3, "c"))
+    val book =
+      Codebooks.resolve(rows, setOf("b", "c"), mapOf("old" to "b"), SHORT_CODES, subset = true)
+
+    assertThat(book.rows).containsExactly(rows[1], rows[2]).inOrder()
+    assertThat(book.targets).containsExactly(rows[1].code, "b", rows[2].code, "c")
+    assertThat(book.canonical).containsExactly("b", rows[1].code, "c", rows[2].code)
+  }
+
+  @Test
   fun `fails when a code isn't its number's`() {
     val rows = listOf(CodeRow(1, "a", SHORT_CODES.encode(2)))
 

@@ -1,0 +1,94 @@
+# The courses in the end-to-end test fixture (README.md). Each line is a listing, the course last
+# listed that way; the fixture holds the whole course, every term and cross-listing. Add a course
+# when a test needs one; keep them few and small.
+
+# Pages the specs open by name.
+COMP SCI 577   # Introduction to Algorithms: v1 and v2 IDs, a long GPA history, Marc Renault
+MATH 340       # Elementary Matrix and Linear Algebra: compared with COMP SCI 577
+ENVIR ST 402   # Special Topics: Social Perspectives in Environmental Studies, a long title
+PHYSICS 104    # General Physics: GAGE BONNER taught it only in Spring 2022
+PSYCH 202      # Introduction to Psychology: the biggest course, instructors with and without grades
+POLI SCI 365   # Machiavelli and His World: cross-listed in four subjects
+E C E 252      # Intro to Computer Engineering: cross-listed with COMP SCI 252
+LAW 821        # Bankruptcy Law, renamed from Creditors & Debtors Rights
+
+# Courses big enough for the explore page's default minimums (1,500 graded, 25 a grade report), so
+# its first page is full and it has a second: few grade reports, many students each.
+JOURN 265
+LITTRANS 329
+PSYCH 403
+MUSIC 102
+ANTHRO 107
+ENGLISH 177
+CNSR SCI 175
+PSYCH 408
+PSYCH 350
+MUSIC 114
+COMP SCI 544
+WL ECOL 318
+
+# MATH courses for the subject filter: "introduction" and "calculus" within MATH.
+MATH 136
+MATH 467
+MATH 621
+MATH 627
+MATH 758
+MATH 858
+
+# Small courses that make "introduction" fill more than one page of results.
+ZOOLOGY 115
+GERMAN 253
+MEDICINE 700
+COMP SCI 565
+NURSING 125
+RP & SE 535
+COMP SCI 566
+GEN BUS 107
+ASTRON 202
+E C E 535
+BSE 305
+PLANTSCI 110
+ENGL 224
+FRENCH 750
+ED POL 308
+ASIAN 310
+CSCS 255
+ENGL 179
+AFROAMER 101
+SCAND ST 250
+AFRICAN 231
+E P D 650
+E M A 200
+COM ARTS 318
+ASIAN 432
+COMP SCI 272
+ASIAN 434
+
+# Small CHEM courses that make "chemistry" fill more than one page of results.
+CHEM 361
+CHEM 758
+CHEM 858
+CHEM 629
+CHEM 175
+CHEM 701
+CHEM 653
+CHEM 575
+CHEM 845
+CHEM 738
+CHEM 652
+CHEM 840
+CHEM 721
+CHEM 725
+CHEM 512
+CHEM 763
+CHEM 668
+CHEM 777
+CHEM 622
+CHEM 890
+CHEM 775
+CHEM 864
+CHEM 654
+CHEM 623
+CHEM 728
+CHEM 613
+CHEM 606

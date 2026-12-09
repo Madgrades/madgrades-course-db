@@ -46,6 +46,8 @@ On a pull request from a branch of this repository, Dependabot's course-data upd
 java -jar target/madgrades-course-db.jar search --database target/build/course-db.sqlite courses machine learning
 ```
 
+`fixture` builds the small database the API's and the site's end-to-end tests use; see [fixture/README.md](fixture/README.md).
+
 Each commit to main publishes the database as a release. Pull requests build it too, and show the ID comparison in the job summary.
 
 ## Config
