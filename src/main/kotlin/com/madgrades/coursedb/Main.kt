@@ -22,6 +22,7 @@ import picocli.CommandLine.Parameters
       RetireCommand::class,
       AssignCodesCommand::class,
       SearchCommand::class,
+      FixtureCommand::class,
     ],
 )
 class MadgradesCourseDb {
@@ -64,24 +65,8 @@ class Inputs {
   }
 }
 
-@Command(
-  name = "build",
-  mixinStandardHelpOptions = true,
-  description = ["Builds Madgrades' database from course-data's, and reports on it."],
-)
-class BuildCommand : Callable<Int> {
-  @Mixin lateinit var inputs: Inputs
-
-  @Option(names = ["-o", "--output"], description = ["Default: \${DEFAULT-VALUE}."])
-  var output: Path = Path.of("course-db.sqlite")
-
-  @Option(
-    names = ["--published"],
-    description =
-      ["The last published course-db.sqlite. Fails if any of its IDs would stop working."],
-  )
-  var published: Path? = null
-
+/** The config and catalog files `build` and `fixture` read besides [Inputs]. */
+class BuildOptions {
   @Option(names = ["--course-synonyms"], description = ["Default: \${DEFAULT-VALUE}."])
   var courseSynonyms: Path = Path.of("config/course_synonyms.textproto")
 
@@ -100,6 +85,29 @@ class BuildCommand : Callable<Int> {
   @Option(names = ["--guide-subjects"], description = ["Default: \${DEFAULT-VALUE}."])
   var guideSubjects: Path = Path.of("catalog/guide_subjects.csv")
 
+  fun catalog(): Catalog = Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects)
+}
+
+@Command(
+  name = "build",
+  mixinStandardHelpOptions = true,
+  description = ["Builds Madgrades' database from course-data's, and reports on it."],
+)
+class BuildCommand : Callable<Int> {
+  @Mixin lateinit var inputs: Inputs
+
+  @Option(names = ["-o", "--output"], description = ["Default: \${DEFAULT-VALUE}."])
+  var output: Path = Path.of("course-db.sqlite")
+
+  @Option(
+    names = ["--published"],
+    description =
+      ["The last published course-db.sqlite. Fails if any of its IDs would stop working."],
+  )
+  var published: Path? = null
+
+  @Mixin lateinit var options: BuildOptions
+
   override fun call(): Int {
     val report =
       try {
@@ -109,16 +117,61 @@ class BuildCommand : Callable<Int> {
           LegacyOfferings.read(inputs.legacyIds),
           Splits.read(inputs.splits),
           inputs.codes(),
-          Synonyms.read(courseSynonyms),
-          Synonyms.read(nicknames),
+          Synonyms.read(options.courseSynonyms),
+          Synonyms.read(options.nicknames),
           published,
-          Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects),
+          options.catalog(),
         )
       } catch (e: MissingCodes) {
         System.err.println(e.message)
         return MissingCodes.EXIT_CODE
       }
     print(report)
+    return 0
+  }
+}
+
+@Command(
+  name = "fixture",
+  mixinStandardHelpOptions = true,
+  description =
+    [
+      "Builds a small database of a few courses for end-to-end tests, with every table a release " +
+        "has: course-data's database cut down to the listed courses, then built as a release is."
+    ],
+)
+class FixtureCommand : Callable<Int> {
+  @Mixin lateinit var inputs: Inputs
+
+  @Mixin lateinit var options: BuildOptions
+
+  @Option(names = ["--courses"], description = ["Default: \${DEFAULT-VALUE}."])
+  var courses: Path = Path.of("fixture/courses.txt")
+
+  @Option(names = ["-o", "--output"], description = ["Default: \${DEFAULT-VALUE}."])
+  var output: Path = Path.of("course-db-fixture.sqlite")
+
+  override fun call(): Int {
+    val splits = Splits.read(inputs.splits)
+    val subset = Files.createTempFile("course-data-subset", ".sqlite")
+    try {
+      Fixture.subset(inputs.database, subset, Fixture.readSelection(courses), splits)
+      print(
+        Build.run(
+          subset,
+          output,
+          LegacyOfferings.read(inputs.legacyIds),
+          splits,
+          inputs.codes(),
+          Synonyms.read(options.courseSynonyms),
+          Synonyms.read(options.nicknames),
+          catalog = options.catalog(),
+          subset = true,
+        )
+      )
+    } finally {
+      Files.deleteIfExists(subset)
+    }
     return 0
   }
 }

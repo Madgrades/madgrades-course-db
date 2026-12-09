@@ -19,7 +19,8 @@ object Build {
    * the last published database, fails if any of its IDs would stop working: `retire` adds them to
    * the legacy IDs, or if any of its codes changed or went away. [catalog] gives courses their full
    * titles and subjects their display names. Fails if a course or instructor has no code in
-   * [codes]: `assign-codes` adds them.
+   * [codes]: `assign-codes` adds them. With [subset], [input] is a [Fixture]'s few courses, and the
+   * code ledgers' rows for the rest are left out.
    */
   fun run(
     input: Path,
@@ -31,6 +32,7 @@ object Build {
     nicknames: Synonyms = Synonyms(emptyList()),
     published: Path? = null,
     catalog: Catalog = Catalog(),
+    subset: Boolean = false,
   ): String {
     if (published != null) {
       val missing =
@@ -62,9 +64,16 @@ object Build {
           courses.mapTo(HashSet()) { it.id.toString() },
           legacyCourses(match),
           codes.codes,
+          subset,
         )
       val instructorCodes =
-        Codebooks.resolve(codes.instructors, instructorIds(db).toSet(), emptyMap(), codes.codes)
+        Codebooks.resolve(
+          codes.instructors,
+          instructorIds(db).toSet(),
+          emptyMap(),
+          codes.codes,
+          subset,
+        )
       writeCourses(db, courses, fullTitles, courseCodes)
       val displayNames = writeDisplayNames(db, catalog)
       linkOfferings(db, courses)

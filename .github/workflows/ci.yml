@@ -59,6 +59,17 @@ jobs:
         run: |
           scripts/build-database.sh --assign-codes "$RUNNER_TEMP/build"
           { echo '```'; cat "$RUNNER_TEMP/build/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The end-to-end fixture (fixture/README.md) must keep building, and have every table, column,
+      # index and view the full database has.
+      - name: Build the end-to-end fixture and compare its schema
+        run: |
+          java -jar target/madgrades-course-db.jar fixture \
+            --database "$(ls "$RUNNER_TEMP"/build/course-data/*.sqlite)" \
+            -o "$RUNNER_TEMP/build/course-db-fixture.sqlite"
+          schema() {
+            python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); [print(r[0]) for r in db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name")]' "$1"
+          }
+          diff <(schema "$RUNNER_TEMP/build/course-db.sqlite") <(schema "$RUNNER_TEMP/build/course-db-fixture.sqlite")
       # Only this repository's own branches get the rows committed (Dependabot's included); a fork's
       # pull request, or a branch the codes job already ran for, has to run assign-codes itself.
       - name: Keep the new codes
