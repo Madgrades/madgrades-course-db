@@ -77,6 +77,7 @@ object Build {
         )
       writeCourses(db, courses, fullTitles, courseCodes)
       val displayNames = writeDisplayNames(db, catalog)
+      InstructorNames.normalizeTable(db)
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
       Provenance.ensureAndPopulate(db, cleanGrades)
