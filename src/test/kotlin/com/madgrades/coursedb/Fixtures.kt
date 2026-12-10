@@ -70,6 +70,18 @@ internal class CourseDataDb(val path: Path) {
 
   fun instructors(vararg rows: String) = insert("instructors", 2, rows)
 
+  fun instructors(vararg rows: Pair<String, String?>) = apply {
+    connect().use { db ->
+      db.prepareStatement("INSERT INTO instructors (instructor_id, name) VALUES (?, ?)").use { s ->
+        for ((id, name) in rows) {
+          s.setString(1, id)
+          s.setObject(2, name)
+          s.executeUpdate()
+        }
+      }
+    }
+  }
+
   fun connect(): Connection = open(path)
 
   companion object {

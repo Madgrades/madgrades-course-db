@@ -316,4 +316,49 @@ class BuildTest {
       .containsExactly(listOf("0", "320"), listOf("1", "266"))
       .inOrder()
   }
+
+  @Test
+  fun `normalizes instructor names in instructors, materialized views, and search index`() {
+    input
+      .offerings("1222,320,561,1,ML,320-561,")
+      .sections("1222,320,561,1,A1,LEC,001")
+      .teachings(
+        "1222,320,561,1,A1,LEC,001,0000000001",
+        "1222,320,561,1,A1,LEC,001,0000000002",
+        "1222,320,561,1,A1,LEC,001,0000000003",
+      )
+      .grades("1222,320,561,001,5,0,0,0,0,0,0")
+      .instructors(
+        "0000000001" to "SWANSON,SONA Z",
+        "0000000002" to "CRISTINA DE  MIGUEL",
+        "0000000003" to "MARC RENAULT",
+      )
+    build()
+
+    assertThat(query("SELECT instructor_id, name FROM instructors ORDER BY instructor_id"))
+      .containsExactly(
+        listOf("0000000001", "SONA Z SWANSON"),
+        listOf("0000000002", "CRISTINA DE MIGUEL"),
+        listOf("0000000003", "MARC RENAULT"),
+      )
+      .inOrder()
+    assertThat(
+        query(
+          "SELECT instructor_id, display_name FROM mv_course_instructors ORDER BY instructor_id"
+        )
+      )
+      .containsExactly(
+        listOf("0000000001", "SONA Z SWANSON"),
+        listOf("0000000002", "CRISTINA DE MIGUEL"),
+        listOf("0000000003", "MARC RENAULT"),
+      )
+      .inOrder()
+    assertThat(query("SELECT instructor_id, name FROM instructor_search ORDER BY instructor_id"))
+      .containsExactly(
+        listOf("0000000001", "SONA Z SWANSON"),
+        listOf("0000000002", "CRISTINA DE MIGUEL"),
+        listOf("0000000003", "MARC RENAULT"),
+      )
+      .inOrder()
+  }
 }
