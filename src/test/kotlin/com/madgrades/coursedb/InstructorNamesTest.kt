@@ -18,7 +18,7 @@ class InstructorNamesTest {
   @Test
   fun `reorders LAST, FIRST names with space after comma and middle initials`() {
     assertThat(InstructorNames.normalize("SMITH, JOHN")).isEqualTo("JOHN SMITH")
-    assertThat(InstructorNames.normalize("SADLER, ANTHONY M.")).isEqualTo("ANTHONY M. SADLER")
+    assertThat(InstructorNames.normalize("SADLER, ANTHONY M.")).isEqualTo("ANTHONY M SADLER")
     assertThat(InstructorNames.normalize("DE PABLO, MARINA GALLIN"))
       .isEqualTo("MARINA GALLIN DE PABLO")
     assertThat(InstructorNames.normalize("GIL DE ZUNIGA,HOMERO")).isEqualTo("HOMERO GIL DE ZUNIGA")
@@ -30,7 +30,7 @@ class InstructorNamesTest {
     assertThat(InstructorNames.normalize("POWELL II,JAMES KENNETH"))
       .isEqualTo("JAMES KENNETH POWELL II")
     assertThat(InstructorNames.normalize("DOTSON JR.,JEROME KERN"))
-      .isEqualTo("JEROME KERN DOTSON JR.")
+      .isEqualTo("JEROME KERN DOTSON JR")
     assertThat(InstructorNames.normalize("HARTWIG SR,KARL THEODORE"))
       .isEqualTo("KARL THEODORE HARTWIG SR")
   }
@@ -40,7 +40,7 @@ class InstructorNamesTest {
     assertThat(InstructorNames.normalize("DITZLER,CHARLES ELMER IV"))
       .isEqualTo("CHARLES ELMER DITZLER IV")
     assertThat(InstructorNames.normalize("SMITH, JOHN III")).isEqualTo("JOHN SMITH III")
-    assertThat(InstructorNames.normalize("JONES, ROBERT JR.")).isEqualTo("ROBERT JONES JR.")
+    assertThat(InstructorNames.normalize("JONES, ROBERT JR.")).isEqualTo("ROBERT JONES JR")
   }
 
   @Test
@@ -50,7 +50,7 @@ class InstructorNamesTest {
 
   @Test
   fun `preserves FIRST LAST ordering when comma only separates suffix or credential`() {
-    assertThat(InstructorNames.normalize("JAMES BROWN, JR.")).isEqualTo("JAMES BROWN JR.")
+    assertThat(InstructorNames.normalize("JAMES BROWN, JR.")).isEqualTo("JAMES BROWN JR")
     assertThat(InstructorNames.normalize("ELIZABETH A JACOBS, M.D."))
       .isEqualTo("ELIZABETH A JACOBS M.D.")
     assertThat(InstructorNames.normalize("JANE DOE, PH.D.")).isEqualTo("JANE DOE PH.D.")
@@ -58,7 +58,7 @@ class InstructorNamesTest {
 
   @Test
   fun `handles three-part comma names with trailing suffix or extra parts`() {
-    assertThat(InstructorNames.normalize("SMITH, JOHN, JR.")).isEqualTo("JOHN SMITH JR.")
+    assertThat(InstructorNames.normalize("SMITH, JOHN, JR.")).isEqualTo("JOHN SMITH JR")
     assertThat(InstructorNames.normalize("SMITH, JANE A, III, M.D."))
       .isEqualTo("JANE A SMITH III M.D.")
     assertThat(InstructorNames.normalize("VAN DER BERG, ANNA, MARIA"))
@@ -66,11 +66,30 @@ class InstructorNamesTest {
   }
 
   @Test
+  fun `strips trailing periods from single-letter initials and generational suffixes`() {
+    assertThat(InstructorNames.normalize("JOHN A. SMITH")).isEqualTo("JOHN A SMITH")
+    assertThat(InstructorNames.normalize("J. R. SMITH")).isEqualTo("J R SMITH")
+    assertThat(InstructorNames.normalize("COTTRELL,M. PATRICK")).isEqualTo("M PATRICK COTTRELL")
+    assertThat(InstructorNames.normalize("LARRY BROWN JR.")).isEqualTo("LARRY BROWN JR")
+    assertThat(InstructorNames.normalize("ROBERT JONES SR.")).isEqualTo("ROBERT JONES SR")
+  }
+
+  @Test
+  fun `preserves periods in multi-letter abbreviations, credentials, and joined initials`() {
+    assertThat(InstructorNames.normalize("DENISE ST. CLAIR")).isEqualTo("DENISE ST. CLAIR")
+    assertThat(InstructorNames.normalize("MD. TAREQ MAHMOOD")).isEqualTo("MD. TAREQ MAHMOOD")
+    assertThat(InstructorNames.normalize("MA. TERESA MELGAR")).isEqualTo("MA. TERESA MELGAR")
+    assertThat(InstructorNames.normalize("J.R. SCHMIDT")).isEqualTo("J.R. SCHMIDT")
+    assertThat(InstructorNames.normalize("ELIZABETH A JACOBS, M.D."))
+      .isEqualTo("ELIZABETH A JACOBS M.D.")
+  }
+
+  @Test
   fun `collapses multiple internal spaces and trims outer whitespace`() {
     assertThat(InstructorNames.normalize("CRISTINA DE  MIGUEL")).isEqualTo("CRISTINA DE MIGUEL")
     assertThat(InstructorNames.normalize("CARRIE VAN  HALLGREN")).isEqualTo("CARRIE VAN HALLGREN")
-    assertThat(InstructorNames.normalize("  JOHN   Q.   SMITH  ")).isEqualTo("JOHN Q. SMITH")
-    assertThat(InstructorNames.normalize("SMITH,   JOHN\t  A.")).isEqualTo("JOHN A. SMITH")
+    assertThat(InstructorNames.normalize("  JOHN   Q.   SMITH  ")).isEqualTo("JOHN Q SMITH")
+    assertThat(InstructorNames.normalize("SMITH,   JOHN\t  A.")).isEqualTo("JOHN A SMITH")
   }
 
   @Test
@@ -86,6 +105,9 @@ class InstructorNamesTest {
     assertThat(InstructorNames.normalize("")).isEqualTo("")
     assertThat(InstructorNames.normalize("   ")).isEqualTo("")
     assertThat(InstructorNames.normalize(",")).isEqualTo("")
+    assertThat(InstructorNames.normalize(".")).isEqualTo("")
+    assertThat(InstructorNames.normalize(". NEHARIKA")).isEqualTo("NEHARIKA")
+    assertThat(InstructorNames.normalize("NIXON .")).isEqualTo("NIXON")
     assertThat(InstructorNames.normalize("RAJSHEKHAR,.")).isEqualTo("RAJSHEKHAR")
     assertThat(InstructorNames.normalize("SMITH,")).isEqualTo("SMITH")
     assertThat(InstructorNames.normalize(",JOHN")).isEqualTo("JOHN")
