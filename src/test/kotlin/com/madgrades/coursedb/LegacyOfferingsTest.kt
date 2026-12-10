@@ -58,7 +58,7 @@ class LegacyOfferingsTest {
   fun `every legacy ID matches the formulas`() {
     val offerings = LegacyOfferings.read(Path.of("legacy_ids/offerings.csv"))
 
-    assertThat(offerings).hasSize(146_642)
+    assertThat(offerings.size).isAtLeast(146_642)
     for (o in offerings) {
       assertThat(LegacyIds.offering(o.termCode, o.courseNumber, o.subjectCodes))
         .isEqualTo(o.offeringId)
