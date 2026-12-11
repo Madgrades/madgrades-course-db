@@ -9,9 +9,9 @@ import java.util.UUID
 
 /**
  * Builds Madgrades' database: a copy of course-data's, plus courses, course offerings, legacy IDs,
- * short codes, [CourseListings], [Aggregates], [MaterializedViews] and a [SearchIndex], a
- * `course_offering_id` on course-data's `offerings` and `grades` rows, a `display_name` on its
- * `subjects` rows and a `code` on its `instructors` rows.
+ * short codes, the [Periods] calendar, the archive's [Editions], [CourseListings], [Aggregates],
+ * [MaterializedViews] and a [SearchIndex], a `course_offering_id` on course-data's `offerings` and
+ * `grades` rows, a `display_name` on its `subjects` rows and a `code` on its `instructors` rows.
  */
 object Build {
   /**
@@ -20,7 +20,8 @@ object Build {
    * the legacy IDs, or if any of its codes changed or went away. [catalog] gives courses their full
    * titles and subjects their display names. Fails if a course or instructor has no code in
    * [codes]: `assign-codes` adds them. With [subset], [input] is a [Fixture]'s few courses, and the
-   * code ledgers' rows for the rest are left out.
+   * code ledgers' rows for the rest are left out. [archive] is madgrades-pdf-archive's manifests at
+   * the commit course-data pins, and [release] the rest of what the build is from.
    */
   fun run(
     input: Path,
@@ -34,6 +35,8 @@ object Build {
     catalog: Catalog = Catalog(),
     subset: Boolean = false,
     cleanGrades: Path? = null,
+    archive: Archive = Archive.EMPTY,
+    release: ReleaseInfo = ReleaseInfo(),
   ): String {
     if (published != null) {
       val missing =
@@ -76,6 +79,16 @@ object Build {
           subset,
         )
       writeCourses(db, courses, fullTitles, courseCodes)
+      Periods.write(
+        db,
+        Periods.forYears(
+          Periods.yearsOf(
+            courses.flatMap { c -> c.offerings.map { Periods.termId(it.termCode) } } +
+              archive.editions.map { it.key }
+          )
+        ),
+      )
+      Editions.write(db, archive, release)
       val displayNames = writeDisplayNames(db, catalog)
       InstructorNames.normalizeTable(db)
       linkOfferings(db, courses)

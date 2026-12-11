@@ -165,6 +165,29 @@ class BuildTest {
   }
 
   @Test
+  fun `writes the calendar and the archive's editions`() {
+    input.offerings("1072,320,561,,Charged Particl Acceleratrs,320-561,")
+    Build.run(
+      input.path,
+      output,
+      emptyList(),
+      emptyList(),
+      codesFor(input.path),
+      archive = ArchiveTest.writeArchive(dir),
+      release = ReleaseInfo("db-test", "cdc", "sha256:ff"),
+    )
+
+    assertThat(query("SELECT period_id FROM period WHERE kind = 'academic_year' ORDER BY 1"))
+      .containsExactly(listOf("ay:2006-07"), listOf("ay:2017-18"), listOf("ay:2018-19"))
+      .inOrder()
+    assertThat(query("SELECT count(*) FROM period WHERE kind = 'term'"))
+      .containsExactly(listOf("9"))
+    assertThat(query("SELECT count(*) FROM source_edition")).containsExactly(listOf("4"))
+    assertThat(query("SELECT release_tag, max_seq FROM release_info"))
+      .containsExactly(listOf("db-test", "4"))
+  }
+
+  @Test
   fun `keeps course-data's tables`() {
     input.offerings("1222,320,561,1,ML,320-561,").sections("1222,320,561,1,A1,LEC,001")
     build()

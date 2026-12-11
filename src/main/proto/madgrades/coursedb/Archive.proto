@@ -1,0 +1,26 @@
+// Schema for madgrades-pdf-archive's sources.textproto, the registry of the sources whose editions
+// manifest/<id>.tsv lists. docs/DATA-HISTORY.md in Madgrades/madgrades.com defines the fields.
+
+edition = "2023";
+
+package madgrades.coursedb.archive;
+
+option java_package = "com.madgrades.coursedb.archive";
+option java_multiple_files = true;
+option java_outer_classname = "ArchiveProto";
+
+message SourceRegistry {
+  repeated Source source = 1;
+}
+
+message Source {
+  // e.g. "guide-catalog".
+  string id = 1;
+  string publisher = 2;
+  string landing_url = 3;
+  string terms_note = 4;
+  // The period kinds the source's facts describe, e.g. "academic_year".
+  repeated string grain = 5;
+  // "series" (every period shown) or "latest" (only the newest edition shown).
+  string policy = 6;
+}

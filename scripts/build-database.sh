@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds course-db.sqlite into the given directory from the pinned course-data submodule, checking
 # it against the last published release when there is one. Writes the build's report to report.txt
-# there. Needs Docker, the GitHub CLI and a packaged jar (./mvnw package).
+# there, and the archive manifests it read to archive/. RELEASE_TAG names the release it is for. Needs Docker, the GitHub CLI and a packaged jar (./mvnw package).
 #
 # With --assign-codes, when the build's only problem is courses or instructors without a code, it
 # runs assign-codes, which appends their rows to codes/, and builds again. CI does this on pull
@@ -22,6 +22,21 @@ mkdir -p "$out/course-data" "$out/published"
   extractor export -o /out tables)
 input=$(ls "$out"/course-data/*.sqlite)
 
+# The archive's source registry and edition manifests, at the commit course-data's pdf-archive.rev
+# pins, for the provenance tables.
+archive_commit=$(cat course-data/pdf-archive.rev)
+rm -rf "$out/archive"
+mkdir -p "$out/archive/manifest"
+archive_file() {
+  gh api -H "Accept: application/vnd.github.raw" \
+    "repos/Madgrades/madgrades-pdf-archive/contents/$1?ref=$archive_commit" >"$out/archive/$1"
+}
+archive_file sources.textproto
+for name in $(gh api "repos/Madgrades/madgrades-pdf-archive/contents/manifest?ref=$archive_commit" \
+  --jq '.[].name | select(endswith(".tsv"))'); do
+  archive_file "manifest/$name"
+done
+
 published=()
 if gh release download --repo Madgrades/madgrades-course-db --pattern course-db.sqlite.gz \
   --dir "$out/published" 2>/dev/null; then
@@ -33,7 +48,10 @@ fi
 
 build() {
   java -jar target/madgrades-course-db.jar build --database "$input" -o "$out/course-db.sqlite" \
-    "${published[@]}" >"$out/report.txt"
+    "${published[@]}" --archive "$out/archive" --archive-commit "$archive_commit" \
+    --release-tag "${RELEASE_TAG:-}" --course-data-commit "$(git -C course-data rev-parse HEAD)" \
+    --extractor-digest "$(grep -o 'sha256:[0-9a-f]*' course-data/compose.yaml | head -1)" \
+    >"$out/report.txt"
 }
 
 # build exits 3 when the only problem is IDs without a code (MissingCodes.EXIT_CODE).

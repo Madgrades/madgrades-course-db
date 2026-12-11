@@ -65,6 +65,7 @@ jobs:
         run: |
           java -jar target/madgrades-course-db.jar fixture \
             --database "$(ls "$RUNNER_TEMP"/build/course-data/*.sqlite)" \
+            --archive "$RUNNER_TEMP/build/archive" --archive-commit "$(cat course-data/pdf-archive.rev)" \
             -o "$RUNNER_TEMP/build/course-db-fixture.sqlite"
           schema() {
             python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); [print(r[0]) for r in db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name")]' "$1"

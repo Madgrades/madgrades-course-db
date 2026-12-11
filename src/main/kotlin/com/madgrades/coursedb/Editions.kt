@@ -1,0 +1,97 @@
+package com.madgrades.coursedb
+
+import java.sql.Connection
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+/** What a release was built from, besides the archive: the `release_info` row's other fields. */
+data class ReleaseInfo(
+  val tag: String = "",
+  val courseDataCommit: String = "",
+  val extractorDigest: String = "",
+)
+
+/**
+ * The provenance tables of docs/DATA-HISTORY.md in madgrades.com: `source`, `source_edition`,
+ * `source_file` and `release_info`, served with the current facts so each can cite its edition.
+ */
+object Editions {
+  /** Bumped when the provenance or fact tables change shape. */
+  const val SCHEMA_VERSION = 1
+
+  fun write(db: Connection, archive: Archive, release: ReleaseInfo) {
+    db.execute(
+      "CREATE TABLE source (source_id TEXT PRIMARY KEY, publisher TEXT NOT NULL, " +
+        "policy TEXT NOT NULL CHECK (policy IN ('series', 'latest')), " +
+        "landing_url TEXT NOT NULL) STRICT",
+      "CREATE TABLE source_edition (seq INTEGER PRIMARY KEY, edition_id TEXT NOT NULL UNIQUE, " +
+        "source_id TEXT NOT NULL REFERENCES source, key TEXT NOT NULL, " +
+        "n INTEGER NOT NULL CHECK (n >= 1), url TEXT NOT NULL, fetched_at TEXT NOT NULL, " +
+        "published_on TEXT, sha256 TEXT NOT NULL, " +
+        "supersedes INTEGER REFERENCES source_edition(seq), UNIQUE (source_id, key, n)) STRICT",
+      "CREATE TABLE source_file (source_file_id INTEGER PRIMARY KEY, " +
+        "seq INTEGER NOT NULL REFERENCES source_edition, path TEXT NOT NULL, " +
+        "archive_commit TEXT NOT NULL, UNIQUE (seq, path)) STRICT",
+      "CREATE TABLE release_info (release_tag TEXT NOT NULL, built_at TEXT NOT NULL, " +
+        "max_seq INTEGER NOT NULL, archive_commit TEXT NOT NULL, " +
+        "course_data_commit TEXT NOT NULL, extractor_digest TEXT NOT NULL, " +
+        "schema_version INTEGER NOT NULL) STRICT",
+    )
+    db.batch("INSERT INTO source VALUES (?, ?, ?, ?)", archive.sources) {
+      listOf(it.id, it.publisher, it.policy, it.landingUrl)
+    }
+    val seqs = archive.editions.associate { it.editionId to it.seq }
+    db.batch(
+      "INSERT INTO source_edition VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      archive.editions,
+    ) {
+      listOf(
+        it.seq,
+        it.editionId,
+        it.sourceId,
+        it.key,
+        it.n,
+        it.url,
+        it.fetchedAt,
+        it.publishedOn,
+        it.sha256,
+        it.supersedes?.let { id -> seqs.getValue(id) },
+      )
+    }
+    db.batch("INSERT INTO release_info VALUES (?, ?, ?, ?, ?, ?, ?)", listOf(release)) {
+      listOf(
+        it.tag,
+        Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
+        archive.maxSeq,
+        archive.commit,
+        it.courseDataCommit,
+        it.extractorDigest,
+        SCHEMA_VERSION,
+      )
+    }
+  }
+
+  /** The `source_file` row for [path] in [edition], added the first time a fact cites it. */
+  fun fileId(db: Connection, edition: Edition, path: String): Long {
+    db
+      .prepareStatement(
+        "INSERT OR IGNORE INTO source_file (seq, path, archive_commit) " +
+          "SELECT ?, ?, archive_commit FROM release_info"
+      )
+      .use {
+        it.setInt(1, edition.seq)
+        it.setString(2, path)
+        it.executeUpdate()
+      }
+    return db
+      .prepareStatement("SELECT source_file_id FROM source_file WHERE seq = ? AND path = ?")
+      .use {
+        it.setInt(1, edition.seq)
+        it.setString(2, path)
+        it.executeQuery().use { r ->
+          r.next()
+          r.getLong(1)
+        }
+      }
+  }
+}

@@ -54,6 +54,8 @@ jobs:
           java-version: "21"
           cache: maven
       - run: ./mvnw -B package
+      - name: Name the release
+        run: echo "RELEASE_TAG=db-$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - name: Build the database
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,12 +65,13 @@ jobs:
         run: |
           java -jar target/madgrades-course-db.jar fixture \
             --database "$(ls "$RUNNER_TEMP"/build/course-data/*.sqlite)" \
+            --archive "$RUNNER_TEMP/build/archive" --archive-commit "$(cat course-data/pdf-archive.rev)" \
             -o "$RUNNER_TEMP/build/course-db-fixture.sqlite"
       - name: Publish a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="db-$(date -u +%Y-%m-%d)-${GITHUB_SHA::7}"
+          tag="$RELEASE_TAG"
           gzip -9 "$RUNNER_TEMP/build/course-db.sqlite"
           gzip -9n "$RUNNER_TEMP/build/course-db-fixture.sqlite"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
