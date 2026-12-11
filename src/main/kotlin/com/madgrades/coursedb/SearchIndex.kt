@@ -60,10 +60,17 @@ object SearchIndex {
     ) { r ->
       titles.getOrPut(r.getString(1)) { sortedSetOf() }.add(r.getString(2))
     }
-    db.batch("INSERT INTO course_search VALUES (?, ?, ?, ?, ?)", numbers.keys.toList()) { id ->
+    // Each course's row has its course_grades row's rowid, so the API joins a search's matches to
+    // their totals by rowid, to rank them, without reading each one's course ID from the FTS5
+    // table's content, which costs about as much as ranking it. Every course has a totals row.
+    db.batch(
+      "INSERT INTO course_search (rowid, course_id, number, subjects, titles, aliases) " +
+        "SELECT rowid, course_id, ?, ?, ?, ? FROM course_grades WHERE course_id = ?",
+      numbers.keys.toList(),
+    ) { id ->
       val subjectText = distinctWords(subjects[id].orEmpty())
       val titleText = distinctWords(titles[id].orEmpty())
-      listOf(id, numbers[id], subjectText, titleText, synonyms.aliases("$subjectText $titleText"))
+      listOf(numbers[id], subjectText, titleText, synonyms.aliases("$subjectText $titleText"), id)
     }
   }
 
