@@ -2,10 +2,15 @@ name: Release
 
 # Builds course-db.sqlite from the pinned course-data and publishes it as a release when main
 # changes. The build fails if an ID the last release published would stop working.
+#
+# A merge the Actions token's auto-merge makes starts no push run, so the sync workflow dispatches
+# this one after its merges, and the schedule catches any main commit still without a release.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "7 */3 * * *"
 
 permissions:
   contents: write
@@ -15,8 +20,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  released:
+    name: Check for a release of this commit
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq "[.[] | select(.tag_name | endswith(\"-${GITHUB_SHA::7}\")) | .tag_name][0] // \"\"")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ -n "$tag" ]; then echo "$GITHUB_SHA already has $tag."; fi
+
   release:
     name: Build and publish the database
+    needs: released
+    if: always() && (github.event_name == 'push' || (needs.released.result == 'success' && needs.released.outputs.tag == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

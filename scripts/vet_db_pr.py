@@ -2,7 +2,8 @@
 """Automated submodule PR vetting and SQLite scorecard for madgrades-course-db.
 
 Zero external dependencies (Python 3 stdlib only). Verifies narrow submodule-only
-scope (only the course-data gitlink changed), inspects the built SQLite database
+scope (the course-data gitlink changed, plus rows appended to the codes ledgers for
+new courses and instructors), inspects the built SQLite database
 across core tables, compares row counts against the latest published release, and
 emits a Markdown scorecard and JSON summary.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -19,6 +21,10 @@ from pathlib import Path
 from typing import Iterable
 
 ALLOWED_SUBMODULE_PATH = "course-data"
+# The ledgers of permanent short codes. A course-data update that brings new courses or
+# instructors appends their rows; any other change to a ledger needs a person.
+CODES_LEDGERS: tuple[str, ...] = ("codes/courses.csv", "codes/instructors.csv")
+CODES_ROW_RE = re.compile(r"^(\d+),([^,]+),([a-z]+)$")
 SCORECARD_MARKER = "<!-- madgrades-vet-db-pr-scorecard -->"
 DEFAULT_MAX_GROWTH_PCT = 25.0
 
@@ -64,10 +70,67 @@ class DbVetReport:
 
 
 def check_narrow_scope(changed_files: Iterable[str]) -> tuple[bool, list[str]]:
+    """Whether only the submodule and the codes ledgers changed, and the other files.
+
+    The ledgers only count as in scope next to a submodule change; check_codes_append_only
+    checks what changed in them.
+    """
     files = [f.removeprefix("./") for f in changed_files if f.strip()]
     non_submodule = [f for f in files if f != ALLOWED_SUBMODULE_PATH]
-    narrow_ok = files == [ALLOWED_SUBMODULE_PATH]
-    return narrow_ok, non_submodule
+    narrow_ok = ALLOWED_SUBMODULE_PATH in files and all(f in CODES_LEDGERS for f in non_submodule)
+    return narrow_ok, [f for f in non_submodule if f not in CODES_LEDGERS]
+
+
+def check_codes_append_only(old: str, new: str, path: str) -> list[str]:
+    """Problems with `new` as an append to the codes ledger `old`, or none.
+
+    Every old byte must be unchanged, and each added row numbered on from the last, with a
+    lowercase code, as assign-codes writes them.
+    """
+    if not new.startswith(old):
+        return [f"{path}: existing rows changed"]
+    last_line = old.rstrip("\n").rsplit("\n", 1)[-1]
+    last_match = CODES_ROW_RE.match(last_line)
+    last = int(last_match.group(1)) if last_match else 0
+    problems: list[str] = []
+    for line in new[len(old):].splitlines():
+        if not line:  # The old file's missing final newline.
+            continue
+        match = CODES_ROW_RE.match(line)
+        if match is None or int(match.group(1)) != last + 1:
+            problems.append(f"{path}: bad appended row {line!r}")
+            break
+        last += 1
+    return problems
+
+
+def git_codes_violations(repo: Path, base_ref: str, head_ref: str, paths: Iterable[str]) -> list[str]:
+    """check_codes_append_only for each changed ledger, from the merge base to head_ref."""
+    merge_base = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", base_ref, head_ref],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    problems: list[str] = []
+    for path in paths:
+        old = git_show(repo, merge_base, path)
+        new = git_show(repo, head_ref, path)
+        if old is None or new is None:
+            problems.append(f"{path}: missing on one side")
+            continue
+        problems.extend(check_codes_append_only(old, new, path))
+    return problems
+
+
+def git_show(repo: Path, ref: str, path: str) -> str | None:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{ref}:{path}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout if proc.returncode == 0 else None
 
 
 def git_changed_files(repo: Path, base_ref: str, head_ref: str) -> list[str]:
@@ -108,8 +171,20 @@ def inspect_database(
     repo: Path | None = None,
     head_ref: str = "HEAD",
     max_growth_pct: float = DEFAULT_MAX_GROWTH_PCT,
+    base_ref: str | None = None,
 ) -> DbVetReport:
     narrow_scope_ok, non_submodule_files = check_narrow_scope(changed_files)
+
+    # A changed ledger stays in scope only when it's checked to be append-only.
+    changed_ledgers = [f for f in CODES_LEDGERS if f in changed_files]
+    codes_violations: list[str] = []
+    if changed_ledgers:
+        if repo is None or base_ref is None:
+            codes_violations.append("codes ledgers changed but no base to compare with")
+        else:
+            codes_violations = git_codes_violations(repo, base_ref, head_ref, changed_ledgers)
+        if codes_violations:
+            narrow_scope_ok = False
 
     gitlink_violations: list[str] = []
     if narrow_scope_ok and repo is not None:
@@ -254,6 +329,20 @@ def inspect_database(
         ),
     ]
 
+    if changed_ledgers:
+        gates.append(
+            GateResult(
+                name="Codes ledgers append-only",
+                passed=len(codes_violations) == 0,
+                summary=(
+                    f"{len(changed_ledgers)} ledgers appended to"
+                    if not codes_violations
+                    else codes_violations[0]
+                ),
+                details=tuple(codes_violations[:10]),
+            )
+        )
+
     if gitlink_violations:
         gates.append(
             GateResult(
@@ -284,7 +373,7 @@ def render_markdown(report: DbVetReport) -> str:
     if not report.changed_files:
         scope_label = "no files changed"
     elif report.narrow_scope_ok:
-        scope_label = "submodule-only (course-data)"
+        scope_label = "submodule-only (course-data, and new rows in codes/)"
     else:
         scope_label = "non-submodule changes detected"
     auto_label = "eligible" if report.auto_merge_eligible else "manual review required"
@@ -411,6 +500,7 @@ def main(argv: list[str] | None = None) -> int:
         repo=repo,
         head_ref=args.head_ref,
         max_growth_pct=args.max_growth_pct,
+        base_ref=args.base_ref,
     )
     markdown = render_markdown(report)
 
