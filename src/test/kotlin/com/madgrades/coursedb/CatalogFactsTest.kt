@@ -24,6 +24,7 @@ class CatalogFactsTest {
     val description: String,
     val requisites: String = "",
     val status: String = "none",
+    val page: Int = 1,
   )
 
   private val editionIds =
@@ -63,8 +64,8 @@ class CatalogFactsTest {
           it.status,
           "No",
           "",
-          "1",
-          "1",
+          "${it.page}",
+          "2",
           "1. Learn",
         )
       },
@@ -212,6 +213,33 @@ class CatalogFactsTest {
       )
     assertThat(report).contains("guide-catalog:ay:2025-26:1: 1 of 2 courses matched (50.0%)")
     assertThat(report).contains("guide-catalog:ay:2025-26:1: requisites read in full for 100.0%")
+  }
+
+  @Test
+  fun `gives where the recording edition printed each fact, without a version for a move`() {
+    courses()
+    edition("2024-25.1", Entry("COMP SCI 200", "A", "MATH 96", "full", page = 10))
+    edition("2024-25.2", Entry("COMP SCI 200", "A", "MATH 96", "full", page = 12))
+    edition("2025-26.1", Entry("COMP SCI 200", "A", "MATH 96", "full", page = 14))
+    build()
+
+    assertThat(
+        query(
+          output,
+          "SELECT r.source_page, r.source_column, f.path FROM current_course_requisite r " +
+            "JOIN source_file f USING (source_file_id)",
+        )
+      )
+      .containsExactly(listOf("14", "2", "catalog/2025-26-fall/courses.pdf"))
+    assertThat(query(output, "SELECT source_page FROM current_course_description"))
+      .containsExactly(listOf("14"))
+    assertThat(
+        query(
+          history,
+          "SELECT source_page, recorded_seq, superseded_seq FROM course_requisite_history",
+        )
+      )
+      .containsExactly(listOf("10", "1", "3"))
   }
 
   @Test
