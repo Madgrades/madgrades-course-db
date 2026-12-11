@@ -28,7 +28,10 @@ class CatalogMatcher(
     abbreviations.entries.groupBy({ normalize(it.value) }, { it.key }) +
       aliases.entries.associate { normalize(it.key) to listOf(it.value) }
 
-  private fun codesOf(listing: GuideListing) = subjectCodes[normalize(listing.abbreviation)]
+  private fun codesOf(listing: GuideListing) = subjectCodes(listing.abbreviation)
+
+  /** The subject codes an abbreviation names, by these rules, or null. */
+  fun subjectCodes(abbreviation: String): List<String>? = subjectCodes[normalize(abbreviation)]
 
   /** Each listing's courses, with the terms each was taught under it. */
   private val taught: Map<Listing, Map<UUID, List<Int>>> =
