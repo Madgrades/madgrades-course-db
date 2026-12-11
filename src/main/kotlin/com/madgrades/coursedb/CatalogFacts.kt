@@ -19,6 +19,16 @@ data class CatalogCourse(
   val column: Int? = null,
 )
 
+/**
+ * One label on a course's Course Designation line, as printed: its [category] ("Breadth") and
+ * [value] ("Humanities"), and whether it holds for some sections only, such as Honors Optional.
+ */
+data class CatalogDesignation(
+  val category: String,
+  val value: String,
+  val sectionSpecific: Boolean,
+)
+
 /** A course a requisite needs: `required`, `one_of` or `concurrent`, by catalog codes. */
 data class CatalogEdge(val code: String, val requiredCode: String, val kind: String)
 
@@ -28,6 +38,7 @@ data class CatalogEdition(
   val courses: List<CatalogCourse>,
   val entries: List<CatalogEntry>,
   val edges: List<CatalogEdge> = emptyList(),
+  val designations: Map<String, List<CatalogDesignation>> = emptyMap(),
 ) {
   val year: Int
     get() = Periods.yearStart(edition.key)!!
@@ -42,11 +53,11 @@ data class CatalogEdition(
 }
 
 /**
- * The Guide catalog's facts: each course's description and learning outcomes, and its requisites,
- * at the academic year of the edition that printed them (docs/DATA-HISTORY.md in madgrades.com).
- * The catalog is a latest-policy source, so the current tables hold the newest year's latest
- * edition, and every other version goes to the `_history` tables, which the release keeps out of
- * the served file.
+ * The Guide catalog's facts: each course's description and learning outcomes, its requisites and
+ * its designations, at the academic year of the edition that printed them (docs/DATA-HISTORY.md in
+ * madgrades.com). The catalog is a latest-policy source, so the current tables hold the newest
+ * year's latest edition, and every other version goes to the `_history` tables, which the release
+ * keeps out of the served file.
  */
 object CatalogFacts {
   const val SOURCE = "guide-catalog"
@@ -59,7 +70,8 @@ object CatalogFacts {
 
   /**
    * The editions on [archive]'s chains, oldest key first, from course-data's `tables/`
-   * (`catalog_course`, `catalog_listing` and `catalog_requisite`, a file per edition).
+   * (`catalog_course`, `catalog_listing`, `catalog_requisite`, `catalog_requisite_edge` and
+   * `catalog_designation`, a file per edition).
    */
   fun read(tables: Path, archive: Archive): List<CatalogEdition> =
     archive.chains(SOURCE).values.flatten().map { edition ->
@@ -103,6 +115,22 @@ object CatalogFacts {
         table("catalog_requisite_edge").map {
           CatalogEdge(it.getValue("code"), it.getValue("required_code"), it.getValue("kind"))
         },
+        // Rows come in printed order, which the served table keeps as each label's position.
+        table("catalog_designation")
+          .groupBy(
+            { it.getValue("code") },
+            {
+              CatalogDesignation(
+                it.getValue("category"),
+                it.getValue("value"),
+                when (val flag = it.getValue("section_specific")) {
+                  "true" -> true
+                  "false" -> false
+                  else -> error("${edition.editionId}: section_specific is \"$flag\"")
+                },
+              )
+            },
+          ),
       )
     }
 
@@ -133,6 +161,7 @@ object CatalogFacts {
     val misses = mutableListOf<String>()
     val descriptions = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
     val requisites = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
+    val designations = mutableListOf<EditionFacts<UUID, List<CatalogDesignation>, List<Int?>>>()
     var edges = emptyList<List<String>>()
     for (edition in editions) {
       val matches = matcher.matchAll(edition.entries, edition.year)
@@ -190,6 +219,16 @@ object CatalogFacts {
             },
         )
       )
+      designations.add(
+        EditionFacts(
+          edition.edition,
+          matched
+            .mapNotNull { (courseId, c) ->
+              edition.designations[c.code]?.let { courseId to (it to listOf(c.page, c.column)) }
+            }
+            .toMap(),
+        )
+      )
     }
     if (unmatched != null) Files.write(unmatched, listOf("edition_id,code,reason") + misses)
     if (matcher.aliases.isNotEmpty()) {
@@ -215,6 +254,7 @@ object CatalogFacts {
     writeFact(db, "course_requisite", "$keys, $requisite, $since, $provenance", 5, requisites) {
       treeSince(it)
     }
+    writeDesignations(db, keys, provenance, designations)
     db.execute(
       "CREATE TABLE current_course_requisite_edge (" +
         "course_id TEXT NOT NULL REFERENCES current_course_requisite(course_id), " +
@@ -233,6 +273,58 @@ object CatalogFacts {
       it
     }
     return report.toString()
+  }
+
+  /**
+   * Writes `current_course_designation` and its history: a row per label of each version of a
+   * course's Course Designation line, numbered from 0 in printed order. The whole line is one
+   * version, so a label added or dropped versions every label beside it.
+   */
+  private fun writeDesignations(
+    db: Connection,
+    keys: String,
+    provenance: String,
+    editions: List<EditionFacts<UUID, List<CatalogDesignation>, List<Int?>>>,
+  ) {
+    val columns =
+      "$keys, position INTEGER NOT NULL CHECK (position >= 0), category TEXT NOT NULL, " +
+        "value TEXT NOT NULL, " +
+        "section_specific INTEGER NOT NULL CHECK (section_specific IN (0, 1)), $provenance"
+    db.execute(
+      "CREATE TABLE current_course_designation ($columns, PRIMARY KEY (course_id, position)) STRICT",
+      "CREATE TABLE course_designation_history ($columns, " +
+        "superseded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
+        "CHECK (superseded_seq > recorded_seq), " +
+        "PRIMARY KEY (course_id, period_id, recorded_seq, position)) STRICT",
+    )
+    val files = HashMap<Int, Long>()
+    fun rows(v: Version<UUID, List<CatalogDesignation>, List<Int?>>): List<List<Any?>> {
+      val file =
+        files.getOrPut(v.printedIn.seq) {
+          Editions.fileId(db, v.printedIn, v.printedIn.path + "courses.pdf")
+        }
+      return v.value.mapIndexed { position, d ->
+        listOf(
+          v.key.toString(),
+          v.periodId,
+          position,
+          d.category,
+          d.value,
+          if (d.sectionSpecific) 1 else 0,
+        ) + v.location + listOf(v.recordedSeq, file) + listOfNotNull(v.supersededSeq)
+      }
+    }
+    val (current, history) = latestVersions(editions).partition { it.supersededSeq == null }
+    val marks = List(10) { "?" }.joinToString(", ")
+    db.batch("INSERT INTO current_course_designation VALUES ($marks)", current.flatMap(::rows)) {
+      it
+    }
+    db.batch(
+      "INSERT INTO course_designation_history VALUES ($marks, ?)",
+      history.flatMap(::rows),
+    ) {
+      it
+    }
   }
 
   /** A requisite tree without its `printed` spellings, which a rewording alone changes. */
