@@ -2,17 +2,20 @@ package com.madgrades.coursedb
 
 /**
  * A version of one key's fact for one period, from the edition that recorded it until the one that
- * superseded it. [value] decides whether two editions print the same fact; [location] (where the
- * recording edition printed it, such as its page) rides along and never makes a new version.
+ * superseded it. [value] decides whether two editions print the same fact. [printedIn] is the
+ * newest edition still printing it and [location] where that edition printed it (such as its page),
+ * so a citation points at the newest printing; neither makes a new version.
  */
 class Version<K, V, L>(
   val key: K,
   val periodId: String,
   val value: V,
-  val location: L,
+  var location: L,
   val edition: Edition,
   var supersededSeq: Int? = null,
 ) {
+  var printedIn: Edition = edition
+
   val recordedSeq: Int
     get() = edition.seq
 }
@@ -42,7 +45,11 @@ fun <K, V, L> latestVersions(editions: List<EditionFacts<K, V, L>>): List<Versio
         }
       }
       for ((id, fact) in edition.facts) {
-        if (id in open) continue
+        open[id]?.let {
+          it.printedIn = edition.edition
+          it.location = fact.second
+          continue
+        }
         Version(id, key, fact.first, fact.second, edition.edition).also {
           open[id] = it
           all.add(it)

@@ -19,11 +19,15 @@ data class CatalogCourse(
   val column: Int? = null,
 )
 
+/** A course a requisite needs: `required`, `one_of` or `concurrent`, by catalog codes. */
+data class CatalogEdge(val code: String, val requiredCode: String, val kind: String)
+
 /** An edition on its key's chain and the courses it prints, with their listings. */
 data class CatalogEdition(
   val edition: Edition,
   val courses: List<CatalogCourse>,
   val entries: List<CatalogEntry>,
+  val edges: List<CatalogEdge> = emptyList(),
 ) {
   val year: Int
     get() = Periods.yearStart(edition.key)!!
@@ -96,6 +100,9 @@ object CatalogFacts {
         edition,
         courses,
         courses.map { CatalogEntry(it.code, listings[it.code].orEmpty()) },
+        table("catalog_requisite_edge").map {
+          CatalogEdge(it.getValue("code"), it.getValue("required_code"), it.getValue("kind"))
+        },
       )
     }
 
@@ -126,8 +133,26 @@ object CatalogFacts {
     val misses = mutableListOf<String>()
     val descriptions = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
     val requisites = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
+    var edges = emptyList<List<String>>()
     for (edition in editions) {
       val matches = matcher.matchAll(edition.entries, edition.year)
+      // The newest edition's requisites are the current ones, so its edges are too.
+      if (edition === editions.last()) {
+        val resolved =
+          edition.edges.map { e ->
+            Triple(matches[e.code]?.courseId, matches[e.requiredCode]?.courseId, e.kind)
+          }
+        edges =
+          resolved
+            .mapNotNull { (from, to, kind) ->
+              if (from == null || to == null) null else listOf(from.toString(), to.toString(), kind)
+            }
+            .distinct()
+        report.append(
+          "${edition.edition.editionId}: ${resolved.count { it.first != null && it.second != null }} " +
+            "of ${resolved.size} requisite edges resolved to two courses\n"
+        )
+      }
       val matched = edition.courses.mapNotNull { c -> matches[c.code]?.courseId?.let { it to c } }
       for ((code, match) in matches) {
         if (match.courseId == null)
@@ -186,8 +211,53 @@ object CatalogFacts {
       "text TEXT NOT NULL, tree TEXT CHECK (tree IS NULL OR json_valid(tree)), " +
         "status TEXT NOT NULL, exclusions TEXT CHECK (exclusions IS NULL OR json_valid(exclusions))"
     writeFact(db, "course_description", "$keys, $description, $provenance", 4, descriptions)
-    writeFact(db, "course_requisite", "$keys, $requisite, $provenance", 4, requisites)
+    val since = "tree_since_seq INTEGER NOT NULL REFERENCES source_edition(seq)"
+    writeFact(db, "course_requisite", "$keys, $requisite, $since, $provenance", 5, requisites) {
+      treeSince(it)
+    }
+    db.execute(
+      "CREATE TABLE current_course_requisite_edge (" +
+        "course_id TEXT NOT NULL REFERENCES current_course_requisite(course_id), " +
+        "required_course_id TEXT NOT NULL, " +
+        "kind TEXT NOT NULL CHECK (kind IN ('required', 'one_of', 'concurrent')), " +
+        "PRIMARY KEY (course_id, required_course_id, kind)) STRICT"
+    )
+    val current =
+      db.prepareStatement("SELECT course_id FROM current_course_requisite").use { st ->
+        st.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }
+      }
+    db.batch(
+      "INSERT INTO current_course_requisite_edge VALUES (?, ?, ?)",
+      edges.filter { it[0] in current },
+    ) {
+      it
+    }
     return report.toString()
+  }
+
+  /** A requisite tree without its `printed` spellings, which a rewording alone changes. */
+  internal fun parsedTree(tree: String?): String? = tree?.replace(PRINTED, "")
+
+  private val PRINTED = Regex(""","printed":"(?:[^"\\]|\\.)*"""")
+
+  /**
+   * For each version of a course's requisite, the seq of the first version since which its parsed
+   * tree has stayed the same: its own seq when the requirement really changed, an earlier one when
+   * only the wording did. Versions are compared to the course's previous version across periods.
+   */
+  internal fun treeSince(
+    versions: List<Version<UUID, List<String?>, List<Int?>>>
+  ): (Version<UUID, List<String?>, List<Int?>>) -> List<Any?> {
+    val since = java.util.IdentityHashMap<Any, Int>()
+    for (chain in versions.groupBy { it.key }.values) {
+      var previous: Version<UUID, List<String?>, List<Int?>>? = null
+      for (v in chain.sortedBy { it.recordedSeq }) {
+        val same = previous != null && parsedTree(previous.value[1]) == parsedTree(v.value[1])
+        since[v] = if (same) since.getValue(previous) else v.recordedSeq
+        previous = v
+      }
+    }
+    return { v -> listOf(since.getValue(v)) }
   }
 
   private fun writeFact(
@@ -196,6 +266,13 @@ object CatalogFacts {
     columns: String,
     width: Int,
     editions: List<EditionFacts<UUID, List<String?>, List<Int?>>>,
+    derived:
+      (List<Version<UUID, List<String?>, List<Int?>>>) -> (
+          Version<UUID, List<String?>, List<Int?>>
+        ) -> List<Any?> =
+      {
+        { emptyList() }
+      },
   ) {
     db.execute(
       "CREATE TABLE current_$name ($columns, PRIMARY KEY (course_id)) STRICT",
@@ -205,15 +282,17 @@ object CatalogFacts {
         "PRIMARY KEY (course_id, period_id, recorded_seq)) STRICT",
     )
     val versions = latestVersions(editions)
+    val extra = derived(versions)
     val files = HashMap<Int, Long>()
     val marks = List(width + 6) { "?" }.joinToString(", ")
     fun values(v: Version<UUID, List<String?>, List<Int?>>): List<Any?> {
       val file =
-        files.getOrPut(v.recordedSeq) {
-          Editions.fileId(db, v.edition, v.edition.path + "courses.pdf")
+        files.getOrPut(v.printedIn.seq) {
+          Editions.fileId(db, v.printedIn, v.printedIn.path + "courses.pdf")
         }
       return listOf(v.key.toString(), v.periodId) +
         v.value +
+        extra(v) +
         v.location +
         listOf(v.recordedSeq, file)
     }

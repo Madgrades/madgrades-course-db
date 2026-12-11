@@ -243,8 +243,8 @@ object Programs {
     val history = TABLES.associate { it.first to mutableListOf<List<Any?>>() }
     for (v in latestVersions(editions)) {
       val file =
-        files.getOrPut(v.recordedSeq) {
-          Editions.fileId(db, v.edition, v.edition.path + "undergrad.pdf")
+        files.getOrPut(v.printedIn.seq) {
+          Editions.fileId(db, v.printedIn, v.printedIn.path + "undergrad.pdf")
         }
       val head = listOf(v.key, v.periodId)
       val tail = listOf(v.recordedSeq, file) + listOfNotNull(v.supersededSeq)
