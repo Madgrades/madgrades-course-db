@@ -26,6 +26,7 @@ class CatalogFactsTest {
     val status: String = "none",
     val page: Int = 1,
     val tree: String? = null,
+    val designations: List<String> = emptyList(),
   )
 
   private val editionIds =
@@ -95,6 +96,17 @@ class CatalogFactsTest {
       "catalog_requisite_edge",
       "code,required_code,kind",
       entries.filter { it.status == "full" }.map { csv(it.code, it.requisites, "required") },
+    )
+    // Each designation is "category|value", or "category|value|some" for some sections only.
+    table(
+      "catalog_designation",
+      "code,category,value,designation_code,section_specific",
+      entries.flatMap { e ->
+        e.designations.map {
+          val parts = it.split('|')
+          csv(e.code, parts[0], parts[1], "", "${parts.size > 2}")
+        }
+      },
     )
   }
 
@@ -310,6 +322,66 @@ class CatalogFactsTest {
       .containsExactly(listOf("COMP SCI 200", "MATH 100", "required"))
     assertThat(report)
       .contains("guide-catalog:ay:2025-26:1: 1 of 2 requisite edges resolved to two courses")
+  }
+
+  @Test
+  fun `serves the newest designations in printed order and keeps older lines as history`() {
+    courses()
+    val older = listOf("Breadth|Humanities", "Level|Elementary")
+    edition("2024-25.1", Entry("COMP SCI 200", "A", designations = older))
+    edition("2024-25.2", Entry("COMP SCI 200", "A", designations = older))
+    edition(
+      "2025-26.1",
+      Entry(
+        "COMP SCI 200",
+        "A",
+        page = 7,
+        designations =
+          listOf(
+            "Level|Intermediate",
+            "Comm QR|Quantitative Reasoning A",
+            "Honors|Honors Optional (%)|some",
+          ),
+      ),
+    )
+    build()
+
+    assertThat(
+        query(
+          output,
+          "SELECT position, period_id, category, value, section_specific, source_page, recorded_seq " +
+            "FROM current_course_designation ORDER BY position",
+        )
+      )
+      .containsExactly(
+        listOf("0", "ay:2025-26", "Level", "Intermediate", "0", "7", "3"),
+        listOf("1", "ay:2025-26", "Comm QR", "Quantitative Reasoning A", "0", "7", "3"),
+        listOf("2", "ay:2025-26", "Honors", "Honors Optional (%)", "1", "7", "3"),
+      )
+      .inOrder()
+    assertThat(
+        query(
+          history,
+          "SELECT position, value, recorded_seq, superseded_seq FROM course_designation_history " +
+            "ORDER BY position",
+        )
+      )
+      .containsExactly(listOf("0", "Humanities", "1", "3"), listOf("1", "Elementary", "1", "3"))
+      .inOrder()
+    assertThat(query(history, "SELECT count(*) FROM course_designation_all"))
+      .containsExactly(listOf("5"))
+  }
+
+  @Test
+  fun `leaves out designations of courses it can't match`() {
+    courses()
+    edition("2024-25.1", Entry("COMP SCI 200", "A"))
+    edition("2024-25.2", Entry("COMP SCI 200", "A"))
+    edition("2025-26.1", Entry("COMP SCI 999", "New", designations = listOf("Level|Advanced")))
+    build()
+
+    assertThat(query(output, "SELECT count(*) FROM current_course_designation"))
+      .containsExactly(listOf("0"))
   }
 
   @Test

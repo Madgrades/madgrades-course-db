@@ -41,6 +41,7 @@ class ProgramsTest {
     table("catalog_listing", name, "code,subject,number")
     table("catalog_requisite", name, "code,text,status,tree,exclusions")
     table("catalog_requisite_edge", name, "code,required_code,kind")
+    table("catalog_designation", name, "code,category,value,designation_code,section_specific")
     table(
       "program",
       name,
