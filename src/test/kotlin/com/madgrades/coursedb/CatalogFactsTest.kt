@@ -25,6 +25,7 @@ class CatalogFactsTest {
     val requisites: String = "",
     val status: String = "none",
     val page: Int = 1,
+    val tree: String? = null,
   )
 
   private val editionIds =
@@ -85,9 +86,15 @@ class CatalogFactsTest {
         .filter { it.requisites.isNotEmpty() }
         .map {
           val tree =
-            if (it.status == "full") """{"type":"course","code":"${it.requisites}"}""" else ""
+            it.tree
+              ?: if (it.status == "full") """{"type":"course","code":"${it.requisites}"}""" else ""
           csv(it.code, it.requisites, it.status, tree, "[]")
         },
+    )
+    table(
+      "catalog_requisite_edge",
+      "code,required_code,kind",
+      entries.filter { it.status == "full" }.map { csv(it.code, it.requisites, "required") },
     )
   }
 
@@ -216,7 +223,7 @@ class CatalogFactsTest {
   }
 
   @Test
-  fun `gives where the recording edition printed each fact, without a version for a move`() {
+  fun `cites the newest edition printing each fact, without a version for a move`() {
     courses()
     edition("2024-25.1", Entry("COMP SCI 200", "A", "MATH 96", "full", page = 10))
     edition("2024-25.2", Entry("COMP SCI 200", "A", "MATH 96", "full", page = 12))
@@ -239,7 +246,70 @@ class CatalogFactsTest {
           "SELECT source_page, recorded_seq, superseded_seq FROM course_requisite_history",
         )
       )
-      .containsExactly(listOf("10", "1", "3"))
+      .containsExactly(listOf("12", "1", "3"))
+  }
+
+  @Test
+  fun `tells a rewording from a change in the parsed requisite`() {
+    courses()
+    fun tree(code: String, printed: String) =
+      """{"type":"course","code":"$code","printed":"$printed"}"""
+    edition(
+      "2024-25.1",
+      Entry("COMP SCI 200", "A", "MATH 96", "full", tree = tree("MATH 96", "MATH 96")),
+    )
+    edition(
+      "2024-25.2",
+      Entry("COMP SCI 200", "A", "Math 96", "full", tree = tree("MATH 96", "Math 96")),
+    )
+    edition(
+      "2025-26.1",
+      Entry("COMP SCI 200", "A", "MATH 97", "full", tree = tree("MATH 97", "MATH 97")),
+    )
+    build()
+
+    assertThat(
+        query(output, "SELECT text, recorded_seq, tree_since_seq FROM current_course_requisite")
+      )
+      .containsExactly(listOf("MATH 97", "3", "3"))
+    assertThat(
+        query(
+          history,
+          "SELECT text, recorded_seq, tree_since_seq FROM course_requisite_history ORDER BY recorded_seq",
+        )
+      )
+      .containsExactly(listOf("MATH 96", "1", "1"), listOf("Math 96", "2", "1"))
+      .inOrder()
+  }
+
+  @Test
+  fun `links each current requisite to the courses it needs`() {
+    input
+      .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
+      .offerings(
+        "1262,266,200,1,Programming I,266-200,",
+        "1262,600,100,1,Math,600-100,",
+      )
+    edition("2024-25.1", Entry("COMP SCI 200", "A"))
+    edition("2024-25.2", Entry("COMP SCI 200", "A"))
+    edition(
+      "2025-26.1",
+      Entry("COMP SCI 200", "A", "MATH 100", "full"),
+      Entry("MATH 100", "M", "MATH 1", "full"),
+    )
+    val report = build()
+
+    assertThat(
+        query(
+          output,
+          "SELECT d.catalog_code, r.catalog_code, e.kind FROM current_course_requisite_edge e " +
+            "JOIN current_course_description d USING (course_id) " +
+            "JOIN current_course_description r ON r.course_id = e.required_course_id",
+        )
+      )
+      .containsExactly(listOf("COMP SCI 200", "MATH 100", "required"))
+    assertThat(report)
+      .contains("guide-catalog:ay:2025-26:1: 1 of 2 requisite edges resolved to two courses")
   }
 
   @Test
