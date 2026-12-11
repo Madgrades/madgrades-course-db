@@ -1,10 +1,6 @@
 version: 2
 updates:
-  # A new course-data commit; the PR's database build shows how its IDs change.
-  - package-ecosystem: gitsubmodule
-    directory: /
-    schedule:
-      interval: daily
+  # course-data updates come from the sync-course-data workflow, which also assigns new codes.
   - package-ecosystem: github-actions
     directory: /
     schedule:

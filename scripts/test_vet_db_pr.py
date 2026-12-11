@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -71,10 +72,99 @@ class TestNarrowScope(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(non_sub, ["pom.xml", ".github/workflows/ci.yml"])
 
-    def test_codes_file_disqualifies_auto_merge(self) -> None:
-        ok, non_sub = vet_db_pr.check_narrow_scope(["course-data", "codes/courses.csv"])
+    def test_codes_ledgers_allowed_with_the_submodule(self) -> None:
+        ok, non_sub = vet_db_pr.check_narrow_scope(
+            ["course-data", "codes/courses.csv", "codes/instructors.csv"]
+        )
+        self.assertTrue(ok)
+        self.assertEqual(non_sub, [])
+
+    def test_codes_ledger_without_the_submodule_disqualifies_auto_merge(self) -> None:
+        ok, non_sub = vet_db_pr.check_narrow_scope(["codes/courses.csv"])
         self.assertFalse(ok)
-        self.assertEqual(non_sub, ["codes/courses.csv"])
+        self.assertEqual(non_sub, [])
+
+    def test_other_codes_file_disqualifies_auto_merge(self) -> None:
+        ok, non_sub = vet_db_pr.check_narrow_scope(["course-data", "codes/README.md"])
+        self.assertFalse(ok)
+        self.assertEqual(non_sub, ["codes/README.md"])
+
+
+LEDGER = "number,id,code\n1,a,wuhu\n2,b,dwnx\n"
+
+
+class TestCodesAppendOnly(unittest.TestCase):
+    def test_appended_rows_pass(self) -> None:
+        new = LEDGER + "3,c,abcd\n4,d,efgh\n"
+        self.assertEqual(vet_db_pr.check_codes_append_only(LEDGER, new, "codes/courses.csv"), [])
+
+    def test_unchanged_passes(self) -> None:
+        self.assertEqual(vet_db_pr.check_codes_append_only(LEDGER, LEDGER, "codes/courses.csv"), [])
+
+    def test_first_rows_of_an_empty_ledger_pass(self) -> None:
+        self.assertEqual(
+            vet_db_pr.check_codes_append_only("number,id,code\n", "number,id,code\n1,a,wuhu\n", "x"),
+            [],
+        )
+
+    def test_changed_row_fails(self) -> None:
+        new = LEDGER.replace("dwnx", "zzzz") + "3,c,abcd\n"
+        self.assertEqual(
+            vet_db_pr.check_codes_append_only(LEDGER, new, "codes/courses.csv"),
+            ["codes/courses.csv: existing rows changed"],
+        )
+
+    def test_skipped_number_fails(self) -> None:
+        problems = vet_db_pr.check_codes_append_only(LEDGER, LEDGER + "4,c,abcd\n", "x")
+        self.assertEqual(len(problems), 1)
+
+    def test_bad_code_fails(self) -> None:
+        problems = vet_db_pr.check_codes_append_only(LEDGER, LEDGER + "3,c,AB1\n", "x")
+        self.assertEqual(len(problems), 1)
+
+    def test_git_merge_base_comparison(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args: str) -> None:
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                     "-c", "commit.gpgsign=false", *args],
+                    check=True,
+                    capture_output=True,
+                )
+
+            git("init", "-q", "-b", "main")
+            (repo / "codes").mkdir()
+            (repo / "codes/courses.csv").write_text(LEDGER, encoding="utf-8")
+            git("add", ".")
+            git("commit", "-q", "-m", "base")
+            git("checkout", "-q", "-b", "good")
+            (repo / "codes/courses.csv").write_text(LEDGER + "3,c,abcd\n", encoding="utf-8")
+            git("commit", "-q", "-am", "append")
+            git("checkout", "-q", "-b", "bad", "main")
+            (repo / "codes/courses.csv").write_text("number,id,code\n1,a,wuhu\n", encoding="utf-8")
+            git("commit", "-q", "-am", "drop")
+            self.assertEqual(
+                vet_db_pr.git_codes_violations(repo, "main", "good", ["codes/courses.csv"]), []
+            )
+            self.assertEqual(
+                vet_db_pr.git_codes_violations(repo, "main", "bad", ["codes/courses.csv"]),
+                ["codes/courses.csv: existing rows changed"],
+            )
+
+    def test_unverified_ledger_change_disables_auto_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            built = Path(tmp) / "built.sqlite"
+            create_sample_db(built)
+            report = vet_db_pr.inspect_database(
+                db_path=built,
+                published_db_path=None,
+                changed_files=["course-data", "codes/courses.csv"],
+            )
+            self.assertFalse(report.narrow_scope_ok)
+            self.assertFalse(report.auto_merge_eligible)
+            self.assertFalse(report.all_gates_passed)
 
     def test_empty_changes_disqualify_auto_merge(self) -> None:
         ok, non_sub = vet_db_pr.check_narrow_scope([])

@@ -1,11 +1,16 @@
 name: Sync course data
 
-# Daily: check whether Madgrades/madgrades-course-data main has moved past the pinned submodule
-# commit. When it has, bump the submodule, assign any new short codes, open a pull request, and
-# trigger CI to attach the verification status.
+# Every two hours: check whether Madgrades/madgrades-course-data main has moved past the pinned
+# submodule commit. When it has, bump the submodule, assign any new short codes, and open a pull
+# request. The Vet submodule PR workflow enables auto-merge on it, and the follow job starts the
+# release once GitHub merges it.
+#
+# The pull request is opened with the Actions token, so GitHub starts no workflows for it or for
+# its merge. Only workflow_dispatch works with that token, so this workflow dispatches the checks
+# on the pull request's branch, and the release after the merge.
 on:
   schedule:
-    - cron: "37 11 * * *"
+    - cron: "37 */2 * * *"
   workflow_dispatch:
   pull_request:
     paths:
@@ -41,17 +46,17 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+    outputs:
+      pr_number: ${{ steps.dispatch.outputs.pr_number }}
+      head_sha: ${{ steps.dispatch.outputs.head_sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          submodules: true
+      # Asks the API first, so the usual run, with nothing new, checks out nothing.
       - name: Check upstream course-data
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          current=$(git rev-parse HEAD:course-data)
+          current=$(gh api "repos/$GITHUB_REPOSITORY/contents/course-data?ref=$GITHUB_SHA" --jq .sha)
           upstream=$(gh api repos/Madgrades/madgrades-course-data/commits/main --jq .sha)
           echo "current=$current" >> "$GITHUB_OUTPUT"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
@@ -62,6 +67,11 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Upstream moved from $current to $upstream."
           fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.check.outputs.changed == 'true'
+        with:
+          persist-credentials: false
+          submodules: true
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: steps.check.outputs.changed == 'true'
         with:
@@ -80,7 +90,6 @@ jobs:
           git -C course-data checkout "$NEW_SHA"
           ./mvnw -B package -DskipTests
           scripts/build-database.sh --assign-codes "$RUNNER_TEMP/build"
-          git add course-data codes/courses.csv codes/instructors.csv
           {
             echo "Updates \`course-data\` from \`$OLD_SHA\` to \`$NEW_SHA\` and assigns any new short codes."
             echo ""
@@ -110,14 +119,88 @@ jobs:
           body-path: ${{ runner.temp }}/body.md
           assignees: thekeenant
           delete-branch: true
-      - name: Trigger CI on PR branch
+      # Each dispatched run reports to the pull request as a commit status (see ci.yml).
+      - name: Trigger CI and vetting on PR branch
+        id: dispatch
         if: steps.cpr.outputs.pull-request-operation == 'created' || steps.cpr.outputs.pull-request-operation == 'updated'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref sync/course-data
+          PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.cpr.outputs.pull-request-head-sha }}
+        run: |
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref sync/course-data
+          gh workflow run vet-submodule-pr.yml --repo "$GITHUB_REPOSITORY" --ref sync/course-data
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  # A merge made by the Actions token's auto-merge starts no push workflows on main, so this job
+  # waits for it and dispatches the release. It fails when the pull request won't merge (a check
+  # failed, it was closed, or auto-merge was refused), so a stopped sync shows as a red run as well
+  # as an open pull request. The release's schedule catches a merge this job missed.
+  follow:
+    name: Follow the pull request to main
+    needs: sync
+    if: needs.sync.outputs.pr_number != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      pull-requests: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ needs.sync.outputs.pr_number }}
+      HEAD_SHA: ${{ needs.sync.outputs.head_sha }}
+    steps:
+      - name: Wait for the merge
+        id: merge
+        run: |
+          required='["Build, format check and tests", "Build the database",
+            "Vet submodule update and database build"]'
+          idle=0
+          for _ in $(seq 1 75); do
+            pr=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")
+            if jq -e .merged <<<"$pr" >/dev/null; then
+              echo "#$PR_NUMBER merged as $(jq -r .merge_commit_sha <<<"$pr")."
+              echo "merged=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$(jq -r .state <<<"$pr")" = closed ]; then
+              echo "::error::#$PR_NUMBER was closed without merging."
+              exit 1
+            fi
+            if [ "$(jq -r .head.sha <<<"$pr")" != "$HEAD_SHA" ]; then
+              echo "::notice::#$PR_NUMBER moved on from $HEAD_SHA; the run that moved it follows it."
+              exit 0
+            fi
+            statuses=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq .statuses)
+            failed=$(jq -r '[.[] | select(.state == "failure" or .state == "error") | .context] | join(", ")' <<<"$statuses")
+            if [ -n "$failed" ]; then
+              echo "::error::#$PR_NUMBER won't merge: $failed failed."
+              exit 1
+            fi
+            # Every check passed but GitHub hasn't merged: allow a few minutes, then give up,
+            # since the vet job refused auto-merge or the branch rules block the merge.
+            if jq -e --argjson required "$required" \
+                '[.[] | select(.state == "success") | .context] as $ok | all($required[]; IN($ok[]))' \
+                <<<"$statuses" >/dev/null; then
+              idle=$((idle + 1))
+              if [ "$idle" -ge 5 ]; then
+                echo "::error::#$PR_NUMBER passed every check but didn't merge; see its Vet submodule PR run."
+                exit 1
+              fi
+            fi
+            sleep 60
+          done
+          echo "::error::#$PR_NUMBER didn't merge within 75 minutes."
+          exit 1
+      - name: Start the release
+        if: steps.merge.outputs.merged == 'true'
+        run: gh workflow run release.yml --ref main
 
   # GitHub turns off scheduled workflows in public repos after 60 days without
-  # commits. Re-enabling it daily keeps it alive without dummy commits.
+  # commits. Re-enabling them on each scheduled run keeps them alive without dummy commits.
   keepalive:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
@@ -128,4 +211,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - run: gh workflow enable sync-course-data.yml
+      - run: |
+          gh workflow enable sync-course-data.yml
+          gh workflow enable release.yml
