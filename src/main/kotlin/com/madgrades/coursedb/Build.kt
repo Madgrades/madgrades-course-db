@@ -121,9 +121,10 @@ object Build {
   }
 
   /**
-   * Writes the Guide catalog's facts and DAPIR's enrollment ranks from course-data's [tables] for
-   * [archive]'s editions, every course matched to one of [courses] by [CatalogMatcher]'s rules.
-   * Without [tables], writes the empty tables, so every build has the same schema.
+   * Writes the Guide catalog's facts and programs and DAPIR's enrollment ranks from course-data's
+   * [tables] for [archive]'s editions, every course matched to one of [courses] by
+   * [CatalogMatcher]'s rules. Without [tables], writes the empty tables, so every build has the
+   * same schema.
    */
   private fun writeCatalog(
     db: Connection,
@@ -153,6 +154,7 @@ object Build {
     val skipped = archive.offChain(CatalogFacts.SOURCE)
     return CatalogFacts.write(db, editions, matcher, unmatched) +
       EnrollmentRanks.write(db, tables, archive, courses, matcher) +
+      Programs.write(db, tables, archive) +
       skipped.joinToString("") { "${it.editionId}: off its key's chain of editions, not loaded\n" }
   }
 

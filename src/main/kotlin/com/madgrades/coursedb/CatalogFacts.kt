@@ -15,6 +15,8 @@ data class CatalogCourse(
   val requisiteStatus: String,
   val tree: String?,
   val exclusions: String?,
+  val page: Int? = null,
+  val column: Int? = null,
 )
 
 /** An edition on its key's chain and the courses it prints, with their listings. */
@@ -86,6 +88,8 @@ object CatalogFacts {
             it.getValue("requisite_status"),
             requisite?.getValue("tree")?.ifEmpty { null },
             requisite?.getValue("exclusions")?.ifEmpty { null },
+            it["page"]?.toIntOrNull(),
+            it["column"]?.toIntOrNull(),
           )
         }
       CatalogEdition(
@@ -105,16 +109,6 @@ object CatalogFacts {
           before.edition.editionId
     }
 
-  /** A version of one course's fact for one academic year, from one edition until another. */
-  private data class Version(
-    val courseId: UUID,
-    val periodId: String,
-    val value: List<String?>,
-    val recordedSeq: Int,
-    val fileId: Long,
-    var supersededSeq: Int? = null,
-  )
-
   /**
    * Writes the current and `_history` tables of the catalog's facts for [editions], each course
    * matched by [matcher]. Returns the report's lines; [unmatched], when given, gets every unmatched
@@ -130,8 +124,8 @@ object CatalogFacts {
     check(drops.isEmpty()) { "Requisite coverage fell:\n" + drops.joinToString("\n") }
     val report = StringBuilder()
     val misses = mutableListOf<String>()
-    val descriptions = mutableListOf<Pair<CatalogEdition, Map<UUID, List<String?>>>>()
-    val requisites = mutableListOf<Pair<CatalogEdition, Map<UUID, List<String?>>>>()
+    val descriptions = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
+    val requisites = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
     for (edition in editions) {
       val matches = matcher.matchAll(edition.entries, edition.year)
       val matched = edition.courses.mapNotNull { c -> matches[c.code]?.courseId?.let { it to c } }
@@ -146,24 +140,30 @@ object CatalogFacts {
           "$id: requisites read in full for ${"%.1f".format(edition.requisiteCoverage)}%\n"
       )
       descriptions.add(
-        edition to
+        EditionFacts(
+          edition.edition,
           matched.associate { (courseId, c) ->
             courseId to
-              listOf(
+              (listOf(
                 c.code,
                 c.title,
                 c.description.ifEmpty { null },
                 c.learningOutcomes.ifEmpty { null },
-              )
-          }
+              ) to listOf(c.page, c.column))
+          },
+        )
       )
       requisites.add(
-        edition to
+        EditionFacts(
+          edition.edition,
           matched
             .filter { it.second.requisites.isNotEmpty() }
             .associate { (courseId, c) ->
-              courseId to listOf(c.requisites, c.tree, c.requisiteStatus, c.exclusions)
-            }
+              courseId to
+                (listOf(c.requisites, c.tree, c.requisiteStatus, c.exclusions) to
+                  listOf(c.page, c.column))
+            },
+        )
       )
     }
     if (unmatched != null) Files.write(unmatched, listOf("edition_id,code,reason") + misses)
@@ -177,7 +177,8 @@ object CatalogFacts {
 
     val keys = "course_id TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period"
     val provenance =
-      "recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
+      "source_page INTEGER, source_column INTEGER, " +
+        "recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
         "source_file_id INTEGER NOT NULL REFERENCES source_file"
     val description =
       "catalog_code TEXT NOT NULL, title TEXT NOT NULL, text TEXT, learning_outcomes TEXT"
@@ -194,7 +195,7 @@ object CatalogFacts {
     name: String,
     columns: String,
     width: Int,
-    editions: List<Pair<CatalogEdition, Map<UUID, List<String?>>>>,
+    editions: List<EditionFacts<UUID, List<String?>, List<Int?>>>,
   ) {
     db.execute(
       "CREATE TABLE current_$name ($columns, PRIMARY KEY (course_id)) STRICT",
@@ -203,10 +204,19 @@ object CatalogFacts {
         "CHECK (superseded_seq > recorded_seq), " +
         "PRIMARY KEY (course_id, period_id, recorded_seq)) STRICT",
     )
-    val versions = versions(db, editions)
-    val marks = List(width + 4) { "?" }.joinToString(", ")
-    fun values(v: Version) =
-      listOf(v.courseId.toString(), v.periodId) + v.value + listOf(v.recordedSeq, v.fileId)
+    val versions = latestVersions(editions)
+    val files = HashMap<Int, Long>()
+    val marks = List(width + 6) { "?" }.joinToString(", ")
+    fun values(v: Version<UUID, List<String?>, List<Int?>>): List<Any?> {
+      val file =
+        files.getOrPut(v.recordedSeq) {
+          Editions.fileId(db, v.edition, v.edition.path + "courses.pdf")
+        }
+      return listOf(v.key.toString(), v.periodId) +
+        v.value +
+        v.location +
+        listOf(v.recordedSeq, file)
+    }
     db.batch(
       "INSERT INTO current_$name VALUES ($marks)",
       versions.filter { it.supersededSeq == null },
@@ -219,52 +229,6 @@ object CatalogFacts {
     ) {
       values(it) + it.supersededSeq
     }
-  }
-
-  /**
-   * Walks each key's editions in order, opening a version when a course's fact first appears or
-   * changes, and closing the one before with the edition's seq. As the catalog is a latest source,
-   * the open versions of every key but the newest are closed by the next key's first edition after
-   * them.
-   */
-  private fun versions(
-    db: Connection,
-    editions: List<Pair<CatalogEdition, Map<UUID, List<String?>>>>,
-  ): List<Version> {
-    val all = mutableListOf<Version>()
-    val byKey = editions.groupBy { it.first.edition.key }.toSortedMap()
-    val keyOrder = byKey.keys.toList()
-    for ((k, key) in keyOrder.withIndex()) {
-      val open = HashMap<UUID, Version>()
-      for ((edition, facts) in byKey.getValue(key)) {
-        val seq = edition.edition.seq
-        val file by lazy {
-          Editions.fileId(db, edition.edition, edition.edition.path + "courses.pdf")
-        }
-        for ((id, version) in open.entries.toList()) {
-          if (facts[id] != version.value) {
-            version.supersededSeq = seq
-            open.remove(id)
-          }
-        }
-        for ((id, value) in facts) {
-          if (id in open) continue
-          Version(id, key, value, seq, file).also {
-            open[id] = it
-            all.add(it)
-          }
-        }
-      }
-      if (k < keyOrder.size - 1) {
-        val later = keyOrder.drop(k + 1).flatMap { byKey.getValue(it) }.map { it.first.edition.seq }
-        for (version in open.values) {
-          version.supersededSeq =
-            later.filter { it > version.recordedSeq }.minOrNull()
-              ?: error("$key: no later edition supersedes seq ${version.recordedSeq}")
-        }
-      }
-    }
-    return all
   }
 
   private fun csvLine(vararg fields: String) =
