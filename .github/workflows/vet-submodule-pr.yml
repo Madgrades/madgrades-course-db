@@ -1,0 +1,151 @@
+name: Vet submodule PR
+
+# Verifies narrow submodule-only scope, runs tests, builds course-db.sqlite,
+# checks row counts and growth bounds against the latest published release,
+# posts a Markdown scorecard on same-repo PRs, and enables auto-merge only
+# for same-repo bot submodule-only PRs that pass every check.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: vet-submodule-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vet:
+    name: Vet submodule update and database build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      all_gates_passed: ${{ steps.vet.outputs.all_gates_passed }}
+      auto_merge_eligible: ${{ steps.vet.outputs.auto_merge_eligible }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+
+      - name: Run vetting unit tests
+        run: python3 -I -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run Maven tests and package JAR
+        run: |
+          ./mvnw -B test
+          ./mvnw -B package -DskipTests
+
+      - name: Build SQLite database against latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/build-database.sh "$RUNNER_TEMP/build"
+
+      - name: Run database vetting scorecard
+        id: vet
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          pub_args=()
+          if [ -f "$RUNNER_TEMP/build/published/course-db.sqlite" ]; then
+            pub_args=(--published-db "$RUNNER_TEMP/build/published/course-db.sqlite")
+          fi
+          python3 -I scripts/vet_db_pr.py \
+            --repo . \
+            --base-ref "origin/$BASE_REF" \
+            --head-ref HEAD \
+            --db "$RUNNER_TEMP/build/course-db.sqlite" \
+            "${pub_args[@]}" \
+            --markdown-out "$RUNNER_TEMP/scorecard.md" \
+            --json-out "$RUNNER_TEMP/summary.json" \
+            --no-fail
+          cat "$RUNNER_TEMP/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 -I - "$RUNNER_TEMP/summary.json" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(f"all_gates_passed={'true' if data['all_gates_passed'] else 'false'}")
+          print(f"auto_merge_eligible={'true' if data['auto_merge_eligible'] else 'false'}")
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vet-db-scorecard
+          path: |
+            ${{ runner.temp }}/scorecard.md
+            ${{ runner.temp }}/summary.json
+          retention-days: 1
+
+      - name: Enforce database vetting gates
+        if: steps.vet.outputs.all_gates_passed != 'true'
+        run: |
+          echo "::error::One or more database vetting gates failed. See the scorecard in the job summary."
+          exit 1
+
+  comment-and-automerge:
+    name: Post scorecard and evaluate auto-merge
+    needs: vet
+    # Never run with write permissions for fork pull requests or non-PR triggers.
+    if: >-
+      always() &&
+      needs.vet.outputs.all_gates_passed != '' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vet-db-scorecard
+          path: ${{ runner.temp }}/vet-db-scorecard
+
+      - name: Post or update scorecard comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          marker="<!-- madgrades-vet-db-pr-scorecard -->"
+          existing_id=$(gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id" \
+            | head -n 1 || true)
+          if [ -n "$existing_id" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$existing_id" \
+              -F "body=@$RUNNER_TEMP/vet-db-scorecard/scorecard.md" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/vet-db-scorecard/scorecard.md"
+          fi
+
+      - name: Enable auto-merge for approved bot submodule-only PRs
+        if: >-
+          needs.vet.result == 'success' &&
+          needs.vet.outputs.all_gates_passed == 'true' &&
+          needs.vet.outputs.auto_merge_eligible == 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          (
+            (github.event.pull_request.head.ref == 'sync/course-data' && github.event.pull_request.user.login == 'github-actions[bot]') ||
+            (startsWith(github.event.pull_request.head.ref, 'dependabot/submodules/') && github.event.pull_request.user.login == 'dependabot[bot]')
+          )
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # Defense-in-depth: re-verify via GitHub API that only course-data changed.
+          files=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
+          if [ "$files" != "course-data" ]; then
+            echo "::error::Refusing auto-merge: PR changed files other than course-data: $files"
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --auto --squash --delete-branch

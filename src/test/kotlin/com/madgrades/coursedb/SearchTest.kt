@@ -125,6 +125,25 @@ class SearchTest {
   }
 
   @Test
+  fun `numbers each course's search row as its totals row`() {
+    input.offerings(
+      "1222,600,222,1,Calculus II,600-222,",
+      "1222,448,101,1,World History,448-101,",
+      "1222,600,221,1,Calculus,600-221,",
+    )
+    search()
+
+    assertThat(
+        rows(
+          db!!,
+          "SELECT count(*) FROM course_search s " +
+            "LEFT JOIN course_grades g ON g.rowid = s.rowid WHERE g.course_id IS s.course_id",
+        )
+      )
+      .containsExactly(listOf("3"))
+  }
+
+  @Test
   fun `corrects typos when a query finds few results`() {
     input.offerings("1222,600,221,1,Calculus,600-221,")
     val search = search()

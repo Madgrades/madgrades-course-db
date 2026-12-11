@@ -52,7 +52,26 @@ object MaterializedViews {
    * The views' schema version, in `mv_schema`. The API refuses a release with an older one, so
    * change it with any change to the views' columns or meaning.
    */
-  const val SCHEMA_VERSION = 2
+  const val SCHEMA_VERSION = 3
+
+  private const val PROVENANCE_COLUMNS =
+    "pdf_page_start INTEGER, pdf_page_end INTEGER, " +
+      "raw_csv_line_start INTEGER, raw_csv_line_end INTEGER, " +
+      "clean_csv_line_start INTEGER, clean_csv_line_end INTEGER, " +
+      "CHECK ((pdf_page_start IS NULL) = (pdf_page_end IS NULL)), " +
+      "CHECK (pdf_page_end >= pdf_page_start), " +
+      "CHECK ((raw_csv_line_start IS NULL) = (raw_csv_line_end IS NULL)), " +
+      "CHECK (raw_csv_line_end >= raw_csv_line_start), " +
+      "CHECK ((clean_csv_line_start IS NULL) = (clean_csv_line_end IS NULL)), " +
+      "CHECK (clean_csv_line_end >= clean_csv_line_start)"
+
+  private const val PROVENANCE_RANGE_LIST =
+    "pdf_page_start, pdf_page_end, raw_csv_line_start, raw_csv_line_end, " +
+      "clean_csv_line_start, clean_csv_line_end"
+
+  private const val PROVENANCE_AGGREGATES =
+    "min(g.pdf_page), max(g.pdf_page), min(g.raw_csv_line), max(g.raw_csv_line), " +
+      "min(g.clean_csv_line), max(g.clean_csv_line)"
 
   /** The grades that count toward a GPA. */
   private val A_TO_F = listOf("a", "ab", "b", "bc", "c", "d", "f")
@@ -124,8 +143,8 @@ object MaterializedViews {
       "CREATE TABLE mv_course (course_id TEXT NOT NULL PRIMARY KEY REFERENCES courses, " +
         "$COUNT_COLUMNS) WITHOUT ROWID",
       "CREATE TABLE mv_course_terms (course_id TEXT NOT NULL REFERENCES courses, " +
-        "term_code INTEGER NOT NULL, $COUNT_COLUMNS, PRIMARY KEY (course_id, term_code)) " +
-        "WITHOUT ROWID",
+        "term_code INTEGER NOT NULL, $COUNT_COLUMNS, $PROVENANCE_COLUMNS, " +
+        "PRIMARY KEY (course_id, term_code)) WITHOUT ROWID",
       "CREATE TABLE mv_course_instructors (course_id TEXT NOT NULL REFERENCES courses, " +
         "instructor_id TEXT NOT NULL REFERENCES instructors (instructor_id), " +
         "display_name TEXT NOT NULL, $COUNT_COLUMNS, first_term_code INTEGER NOT NULL, " +
@@ -160,9 +179,9 @@ object MaterializedViews {
         "grade_reports INTEGER NOT NULL CHECK (grade_reports >= 0), " +
         "gpa REAL CHECK ((gpa IS NULL) = (graded = 0)), " +
         "PRIMARY KEY (subject_code, course_id)) WITHOUT ROWID",
-      "INSERT INTO mv_course_terms SELECT co.course_id, co.term_code, $SUMS " +
-        "FROM course_offerings co LEFT JOIN grades g USING (course_offering_id) " +
-        "GROUP BY co.course_id, co.term_code",
+      "INSERT INTO mv_course_terms SELECT co.course_id, co.term_code, $SUMS, " +
+        "$PROVENANCE_AGGREGATES FROM course_offerings co " +
+        "LEFT JOIN grades g USING (course_offering_id) GROUP BY co.course_id, co.term_code",
       "INSERT INTO mv_course SELECT c.course_id, " +
         COUNTS.joinToString(", ") { "coalesce(sum(t.$it), 0)" } +
         " FROM courses c LEFT JOIN mv_course_terms t USING (course_id) GROUP BY c.course_id",
@@ -247,6 +266,12 @@ object MaterializedViews {
           differences(
             "SELECT course_id, term_code, $COUNT_LIST FROM mv_course_terms",
             "SELECT co.course_id, co.term_code, $gradeSums FROM course_offerings co " +
+              "LEFT JOIN grades g USING (course_offering_id) GROUP BY 1, 2",
+          ),
+        "course terms whose provenance differs from their grade rows" to
+          differences(
+            "SELECT course_id, term_code, $PROVENANCE_RANGE_LIST FROM mv_course_terms",
+            "SELECT co.course_id, co.term_code, $PROVENANCE_AGGREGATES FROM course_offerings co " +
               "LEFT JOIN grades g USING (course_offering_id) GROUP BY 1, 2",
           ),
         "courses whose counts differ from their terms'" to
