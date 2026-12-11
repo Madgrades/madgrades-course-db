@@ -1,0 +1,249 @@
+package com.madgrades.coursedb
+
+import com.google.common.truth.Truth.assertThat
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+
+class CatalogFactsTest {
+  @TempDir lateinit var dir: Path
+
+  private val input by lazy { CourseDataDb(dir.resolve("course-data.sqlite")) }
+  private val output by lazy { dir.resolve("madgrades.sqlite") }
+  private val history by lazy { dir.resolve("history.sqlite") }
+  private val unmatched by lazy { dir.resolve("unmatched.csv") }
+  private val clean by lazy { dir.resolve("tables") }
+
+  private fun query(path: Path, sql: String) = CourseDataDb.open(path).use { rows(it, sql) }
+
+  /** A catalog course: code, description, requisites and their status. */
+  private data class Entry(
+    val code: String,
+    val description: String,
+    val requisites: String = "",
+    val status: String = "none",
+  )
+
+  private val editionIds =
+    mapOf(
+      "2024-25.1" to "guide-catalog:ay:2024-25:1",
+      "2024-25.2" to "guide-catalog:ay:2024-25:2",
+      "2025-26.1" to "guide-catalog:ay:2025-26:1",
+    )
+
+  private fun csv(vararg fields: String) =
+    fields.joinToString(",") { "\"" + it.replace("\"", "\"\"") + "\"" }
+
+  /** An edition's catalog tables, as course-data's normalize writes them. */
+  private fun edition(name: String, vararg entries: Entry) {
+    val id = editionIds.getValue(name)
+    val period = "ay:" + name.substringBefore('.')
+    fun table(table: String, header: String, rows: List<String>) {
+      val file = clean.resolve(table).resolve("$name.csv")
+      Files.createDirectories(file.parent)
+      Files.write(
+        file,
+        listOf("edition_id,period_id,$header") + rows.map { "${csv(id, period)},$it" },
+      )
+    }
+    table(
+      "catalog_course",
+      "code,title,credits_min,credits_max,description,requisites,requisite_status,repeatable," +
+        "last_taught_term,page,column,learning_outcomes",
+      entries.map {
+        csv(
+          it.code,
+          "TITLE OF ${it.code}",
+          "3",
+          "3",
+          it.description,
+          it.requisites,
+          it.status,
+          "No",
+          "",
+          "1",
+          "1",
+          "1. Learn",
+        )
+      },
+    )
+    table(
+      "catalog_listing",
+      "code,subject,number",
+      entries.flatMap { e ->
+        val number = e.code.substringAfterLast(' ')
+        e.code.substringBeforeLast(' ').split('/').map { csv(e.code, it, number) }
+      },
+    )
+    table(
+      "catalog_requisite",
+      "code,text,status,tree,exclusions",
+      entries
+        .filter { it.requisites.isNotEmpty() }
+        .map {
+          val tree =
+            if (it.status == "full") """{"type":"course","code":"${it.requisites}"}""" else ""
+          csv(it.code, it.requisites, it.status, tree, "[]")
+        },
+    )
+  }
+
+  private fun archive(): Archive {
+    val root = Files.createDirectories(dir.resolve("archive/manifest"))
+    Files.writeString(
+      dir.resolve("archive/sources.textproto"),
+      "source { id: \"guide-catalog\" publisher: \"Guide\" landing_url: \"https://guide.wisc.edu/\" policy: \"latest\" }",
+    )
+    Files.write(
+      root.resolve("guide-catalog.tsv"),
+      listOf(
+        "seq\tedition_id\tkey\tn\tpath\turl\tfetched_at\tpublished_on\tsha256\tbytes\ttext_sha256\tsupersedes\tkind\tnote",
+        row(1, "ay:2024-25", 1, "catalog/2024-25-fall/", ""),
+        row(2, "ay:2024-25", 2, "catalog/2024-25-spring/", "guide-catalog:ay:2024-25:1"),
+        row(3, "ay:2025-26", 1, "catalog/2025-26-fall/", ""),
+      ),
+    )
+    return Archive.read(dir.resolve("archive"), "c0ffee")
+  }
+
+  private fun row(seq: Int, key: String, n: Int, path: String, supersedes: String) =
+    listOf(
+        "$seq",
+        "guide-catalog:$key:$n",
+        key,
+        "$n",
+        path,
+        "https://guide.wisc.edu/pdf/",
+        "2026-12-11T17:00:00Z",
+        "",
+        "a".repeat(64),
+        "1",
+        "b".repeat(64),
+        supersedes,
+        if (n == 1) "first" else "update",
+        "",
+      )
+      .joinToString("\t")
+
+  private fun build() =
+    Build.run(
+      input.path,
+      output,
+      emptyList(),
+      emptyList(),
+      codesFor(input.path),
+      archive = archive(),
+      sourceTables = clean,
+      history = history,
+      catalogUnmatched = unmatched,
+    )
+
+  private fun courses() {
+    input
+      .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
+      .offerings(
+        "1252,266,200,1,Programming I,266-200,",
+        "1262,266,200,1,Programming I,266-200,",
+        "1244,600,100,1,Old Math,600-100,",
+      )
+  }
+
+  @Test
+  fun `serves the latest year's catalog and keeps the rest as history`() {
+    courses()
+    edition("2024-25.1", Entry("COMP SCI 200", "A", "MATH 96", "full"), Entry("MATH 100", "O"))
+    edition("2024-25.2", Entry("COMP SCI 200", "A2", "MATH 96", "full"), Entry("MATH 100", "O"))
+    edition(
+      "2025-26.1",
+      Entry("COMP SCI 200", "A2", "MATH 96", "full"),
+      Entry("COMP SCI 999", "New"),
+    )
+    val report = build()
+
+    assertThat(
+        query(
+          output,
+          "SELECT catalog_code, period_id, text, learning_outcomes, recorded_seq FROM current_course_description",
+        )
+      )
+      .containsExactly(listOf("COMP SCI 200", "ay:2025-26", "A2", "1. Learn", "3"))
+    assertThat(
+        query(
+          output,
+          "SELECT period_id, text, tree, status, recorded_seq FROM current_course_requisite",
+        )
+      )
+      .containsExactly(
+        listOf("ay:2025-26", "MATH 96", """{"type":"course","code":"MATH 96"}""", "full", "3")
+      )
+    assertThat(query(output, "SELECT name FROM sqlite_master WHERE name LIKE '%history%'"))
+      .isEmpty()
+    assertThat(query(output, "SELECT seq, path FROM source_file ORDER BY seq"))
+      .containsExactly(
+        listOf("1", "catalog/2024-25-fall/courses.pdf"),
+        listOf("2", "catalog/2024-25-spring/courses.pdf"),
+        listOf("3", "catalog/2025-26-fall/courses.pdf"),
+      )
+      .inOrder()
+
+    assertThat(
+        query(
+          history,
+          "SELECT text, period_id, recorded_seq, superseded_seq FROM course_description_history " +
+            "ORDER BY recorded_seq, text",
+        )
+      )
+      .containsExactly(
+        listOf("A", "ay:2024-25", "1", "2"),
+        listOf("O", "ay:2024-25", "1", "3"),
+        listOf("A2", "ay:2024-25", "2", "3"),
+      )
+      .inOrder()
+    assertThat(query(history, "SELECT count(*) FROM course_description_all"))
+      .containsExactly(listOf("4"))
+    assertThat(query(history, "SELECT count(*) FROM source_edition")).containsExactly(listOf("3"))
+
+    assertThat(Files.readAllLines(unmatched))
+      .containsExactly(
+        "edition_id,code,reason",
+        "guide-catalog:ay:2025-26:1,COMP SCI 999,no course taught as COMP SCI 999",
+      )
+    assertThat(report).contains("guide-catalog:ay:2025-26:1: 1 of 2 courses matched (50.0%)")
+    assertThat(report).contains("guide-catalog:ay:2025-26:1: requisites read in full for 100.0%")
+  }
+
+  @Test
+  fun `fails when requisite coverage drops more than 2 points from the edition before`() {
+    courses()
+    edition(
+      "2024-25.1",
+      Entry("COMP SCI 200", "A", "MATH 96", "full"),
+      Entry("MATH 100", "O", "X", "full"),
+    )
+    edition(
+      "2024-25.2",
+      Entry("COMP SCI 200", "A", "MATH 96", "full"),
+      Entry("MATH 100", "O", "X", "full"),
+    )
+    edition(
+      "2025-26.1",
+      Entry("COMP SCI 200", "A", "MATH 96", "full"),
+      Entry("MATH 100", "O", "X", "unparsed"),
+    )
+    val e = assertThrows<IllegalStateException> { build() }
+    assertThat(e)
+      .hasMessageThat()
+      .contains("guide-catalog:ay:2025-26:1 reads 50.0% of requisites in full, down from 100.0%")
+  }
+
+  @Test
+  fun `fails when an edition on the chain has no clean tables`() {
+    courses()
+    edition("2024-25.1", Entry("COMP SCI 200", "A"))
+    edition("2025-26.1", Entry("COMP SCI 200", "A"))
+    val e = assertThrows<IllegalArgumentException> { build() }
+    assertThat(e).hasMessageThat().contains("2024-25.2.csv")
+  }
+}

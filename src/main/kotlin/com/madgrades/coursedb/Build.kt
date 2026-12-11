@@ -37,6 +37,9 @@ object Build {
     cleanGrades: Path? = null,
     archive: Archive = Archive.EMPTY,
     release: ReleaseInfo = ReleaseInfo(),
+    sourceTables: Path? = null,
+    history: Path? = null,
+    catalogUnmatched: Path? = null,
   ): String {
     if (published != null) {
       val missing =
@@ -97,6 +100,7 @@ object Build {
       writeLegacyIds(db, match)
       writeCodes(db, courseCodes, instructorCodes)
       CourseListings.write(db)
+      val catalogReport = writeCatalog(db, courses, archive, sourceTables, catalogUnmatched)
       writeLookupIndexes(db)
       Aggregates.write(db)
       MaterializedViews.write(db)
@@ -104,14 +108,51 @@ object Build {
       SearchIndex.write(db, courseSynonyms, nicknames)
       db.commit()
       db.autoCommit = true
+      HistoryAsset.move(db, history)
       db.execute("VACUUM")
       Report.render(courses, legacy, splits) +
         "Grades without a course offering: $unlinked\n" +
         "Courses with a full title: ${fullTitles.size} of ${courses.size}\n" +
         "Subjects with a display name: ${displayNames.first} of ${displayNames.second}\n" +
         "Codes: ${codeReport(courseCodes)} for courses, ${codeReport(instructorCodes)} for " +
-        "instructors\n"
+        "instructors\n" +
+        catalogReport
     }
+  }
+
+  /**
+   * Writes the Guide catalog's facts from course-data's [tables] for [archive]'s editions, every
+   * course matched to one of [courses] by [CatalogMatcher]'s rules. Without [tables], writes the
+   * empty tables, so every build has the same schema.
+   */
+  private fun writeCatalog(
+    db: Connection,
+    courses: List<Course>,
+    archive: Archive,
+    tables: Path?,
+    unmatched: Path?,
+  ): String {
+    val editions = if (tables == null) emptyList() else CatalogFacts.read(tables, archive)
+    val abbreviations = mutableMapOf<String, String>()
+    db.query("SELECT subject_code, abbreviation FROM subjects WHERE abbreviation IS NOT NULL") {
+      abbreviations[it.getString(1)] = it.getString(2)
+    }
+    val numbers = courses.associate { it.id.toString() to it.offerings.last().courseNumber }
+    val mainListings = HashMap<UUID, Listing>()
+    db.query("SELECT course_id, subject_code FROM course_listings WHERE position = 0") {
+      val id = it.getString(1)
+      mainListings[UUID.fromString(id)] = Listing(it.getString(2), numbers.getValue(id))
+    }
+    val matcher =
+      CatalogMatcher.learn(
+        courses,
+        abbreviations,
+        editions.map { it.entries to it.year },
+        mainListings,
+      )
+    val skipped = archive.offChain(CatalogFacts.SOURCE)
+    return CatalogFacts.write(db, editions, matcher, unmatched) +
+      skipped.joinToString("") { "${it.editionId}: off its key's chain of editions, not loaded\n" }
   }
 
   /**

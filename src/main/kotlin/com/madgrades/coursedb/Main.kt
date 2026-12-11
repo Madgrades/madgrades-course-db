@@ -105,9 +105,30 @@ class BuildOptions {
   @Option(names = ["--archive-commit"], description = ["The commit --archive is a copy of."])
   var archiveCommit: String = ""
 
-  fun catalog(): Catalog = Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects)
+  /**
+   * The catalog snapshots, with the Guide's titles from the newest archived catalog edition in
+   * [sourceTables] superseding `guide_courses.csv` where it has them.
+   */
+  fun catalog(): Catalog {
+    val newest = archive().chains(CatalogFacts.SOURCE).values.lastOrNull()?.lastOrNull()
+    val edition =
+      newest
+        ?.let { sourceTables.resolve("catalog_course/${CatalogFacts.fileName(it)}.csv") }
+        ?.takeIf { Files.exists(it) }
+    return Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects, edition)
+  }
 
   fun archive(): Archive = archive?.let { Archive.read(it, archiveCommit) } ?: Archive.EMPTY
+
+  @Option(
+    names = ["--source-tables"],
+    description =
+      [
+        "course-data's tables/, for the Guide catalog's tables (catalog_course and the rest). " +
+          "Default: \${DEFAULT-VALUE}."
+      ],
+  )
+  var sourceTables: Path = Path.of("course-data/tables")
 }
 
 @Command(
@@ -129,6 +150,18 @@ class BuildCommand : Callable<Int> {
   var published: Path? = null
 
   @Mixin lateinit var options: BuildOptions
+
+  @Option(
+    names = ["--history"],
+    description = ["Where to write the superseded versions. Default: \${DEFAULT-VALUE}."],
+  )
+  var history: Path = Path.of("course-history.sqlite")
+
+  @Option(
+    names = ["--catalog-unmatched"],
+    description = ["Where to list catalog courses matching no course. Default: \${DEFAULT-VALUE}."],
+  )
+  var catalogUnmatched: Path = Path.of("catalog-unmatched.csv")
 
   @Option(names = ["--release-tag"], description = ["The release the database is built for."])
   var releaseTag: String = ""
@@ -158,6 +191,9 @@ class BuildCommand : Callable<Int> {
           cleanGrades = options.cleanGrades,
           archive = options.archive(),
           release = ReleaseInfo(releaseTag, courseDataCommit, extractorDigest),
+          sourceTables = options.sourceTables,
+          history = history,
+          catalogUnmatched = catalogUnmatched,
         )
       } catch (e: MissingCodes) {
         System.err.println(e.message)
@@ -206,6 +242,7 @@ class FixtureCommand : Callable<Int> {
           subset = true,
           cleanGrades = options.cleanGrades,
           archive = options.archive(),
+          sourceTables = options.sourceTables,
         )
       )
     } finally {

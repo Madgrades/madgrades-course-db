@@ -11,7 +11,8 @@ data class GuideListing(val abbreviation: String, val courseNumber: Int)
  * have abbreviated or in capitals.
  *
  * [courseTitles] are the AEFIS export's of 2018 by listing, and [courseDescriptions] its
- * descriptions, [guideCourseTitles] the Guide's current titles in the capitals it prints them in,
+ * descriptions, [guideCourseTitles] the Guide's titles in the capitals it prints them in, from the
+ * newest archived catalog edition and, for listings it lacks, the `guide_courses.csv` snapshot,
  * [subjectNamesByAbbreviation] from the Guide and [subjectNamesByCode] from the old extractor's
  * subject list.
  */
@@ -32,6 +33,7 @@ class Catalog(
       guideCourses: Path,
       subjectAreas: Path,
       guideSubjects: Path,
+      guideEdition: Path? = null,
     ): Catalog {
       val aefis = readCsv(aefisCourses)
       val titles = aefis.mapNotNull { row ->
@@ -41,9 +43,9 @@ class Catalog(
         else Listing(row.getValue("Dept Code").trim(), number) to name
       }
       // A course's code lists its cross-listed subjects and then its number: "COMP SCI/L I S 102".
-      val guideTitles =
-        readCsv(guideCourses).flatMap { row ->
-          val code = clean(row.getValue("course"))
+      fun guideTitles(path: Path, column: String) =
+        readCsv(path).flatMap { row ->
+          val code = clean(row.getValue(column))
           val number = code.substringAfterLast(' ').toIntOrNull()
           val title = clean(row.getValue("title"))
           if (number == null || title.isEmpty()) emptyList()
@@ -52,10 +54,13 @@ class Catalog(
               GuideListing(clean(it), number) to title
             }
         }
+      // The archived edition supersedes the December 2026 snapshot, which still names the listings
+      // the edition doesn't.
+      val editionTitles = guideEdition?.let { unambiguous(guideTitles(it, "code")) }.orEmpty()
       return Catalog(
         unambiguous(titles),
         aefis.map { it.getValue("Description") }.filter { it.isNotBlank() },
-        unambiguous(guideTitles),
+        unambiguous(guideTitles(guideCourses, "course")) + editionTitles,
         readCsv(guideSubjects).associate {
           clean(it.getValue("abbreviation")) to clean(it.getValue("name"))
         },
