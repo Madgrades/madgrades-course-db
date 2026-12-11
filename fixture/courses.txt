@@ -11,6 +11,9 @@ PSYCH 202      # Introduction to Psychology: the biggest course, instructors wit
 POLI SCI 365   # Machiavelli and His World: cross-listed in four subjects
 E C E 252      # Intro to Computer Engineering: cross-listed with COMP SCI 252
 LAW 821        # Bankruptcy Law, renamed from Creditors & Debtors Rights
+ESL 114        # Int. English Language Skills: only non-letter grades (CR/N), two instructors
+POP HLTH 717   # Prin-Population Med&Epidemiol: letter grades until 2008, then S/U only
+ART HIST 115   # Religion and Art: letter and non-letter grades in one term (Spring 2026)
 
 # Courses big enough for the explore page's default minimums (1,500 graded, 25 a grade report), so
 # its first page is full and it has a second: few grade reports, many students each.
