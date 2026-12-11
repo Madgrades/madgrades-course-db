@@ -76,4 +76,29 @@ class CatalogTest {
     assertThat(catalog.subjectNamesByAbbreviation)
       .containsExactly("L I S", "Library and Information Studies")
   }
+
+  @Test
+  fun `the newest archived edition's titles supersede the snapshot's`() {
+    val catalog =
+      Catalog.read(
+        write(
+          "aefis.csv",
+          "Subject Code,Course Number,Name,Description,Dept Code,Dept Description\n",
+        ),
+        write("guide-courses.csv", "course,title\nCOMP SCI 200,OLD TITLE\nMATH 221,CALCULUS\n"),
+        write("areas.csv", "Code,Abbreviation,Subject Area\n"),
+        write("guide.csv", "abbreviation,name\n"),
+        write(
+          "catalog_course.csv",
+          "edition_id,period_id,code,title\nguide-catalog:ay:2026-27:2,ay:2026-27,COMP SCI 200,PROGRAMMING I\n",
+        ),
+      )
+    assertThat(catalog.guideCourseTitles)
+      .containsExactly(
+        GuideListing("COMP SCI", 200),
+        "PROGRAMMING I",
+        GuideListing("MATH", 221),
+        "CALCULUS",
+      )
+  }
 }

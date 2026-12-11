@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds course-db.sqlite into the given directory from the pinned course-data submodule, checking
 # it against the last published release when there is one. Writes the build's report to report.txt
-# there, and the archive manifests it read to archive/. RELEASE_TAG names the release it is for. Needs Docker, the GitHub CLI and a packaged jar (./mvnw package).
+# there, the superseded versions to course-history.sqlite, the catalog courses matching no course
+# to catalog-unmatched.csv, and the archive manifests it read to archive/. RELEASE_TAG names the release it is for. Needs Docker, the GitHub CLI and a packaged jar (./mvnw package).
 #
 # With --assign-codes, when the build's only problem is courses or instructors without a code, it
 # runs assign-codes, which appends their rows to codes/, and builds again. CI does this on pull
@@ -51,6 +52,7 @@ build() {
     "${published[@]}" --archive "$out/archive" --archive-commit "$archive_commit" \
     --release-tag "${RELEASE_TAG:-}" --course-data-commit "$(git -C course-data rev-parse HEAD)" \
     --extractor-digest "$(grep -o 'sha256:[0-9a-f]*' course-data/compose.yaml | head -1)" \
+    --history "$out/course-history.sqlite" --catalog-unmatched "$out/catalog-unmatched.csv" \
     >"$out/report.txt"
 }
 

@@ -1,2 +1,4 @@
 /.idea/
 /target/
+course-history.sqlite
+catalog-unmatched.csv

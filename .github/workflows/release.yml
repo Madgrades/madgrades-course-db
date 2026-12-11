@@ -74,6 +74,8 @@ jobs:
           tag="$RELEASE_TAG"
           gzip -9 "$RUNNER_TEMP/build/course-db.sqlite"
           gzip -9n "$RUNNER_TEMP/build/course-db-fixture.sqlite"
+          gzip -9n "$RUNNER_TEMP/build/course-history.sqlite"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$tag" --notes-file "$RUNNER_TEMP/build/report.txt" --latest \
-            "$RUNNER_TEMP/build/course-db.sqlite.gz" "$RUNNER_TEMP/build/course-db-fixture.sqlite.gz"
+            "$RUNNER_TEMP/build/course-db.sqlite.gz" "$RUNNER_TEMP/build/course-db-fixture.sqlite.gz" \
+            "$RUNNER_TEMP/build/course-history.sqlite.gz" "$RUNNER_TEMP/build/catalog-unmatched.csv"
