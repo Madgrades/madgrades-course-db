@@ -92,7 +92,22 @@ class BuildOptions {
   )
   var cleanGrades: Path = Path.of("course-data/clean/grades")
 
+  @Option(
+    names = ["--archive"],
+    description =
+      [
+        "A copy of madgrades-pdf-archive's sources.textproto and manifest/ at the commit " +
+          "course-data's pdf-archive.rev pins. Without it the provenance tables are empty."
+      ],
+  )
+  var archive: Path? = null
+
+  @Option(names = ["--archive-commit"], description = ["The commit --archive is a copy of."])
+  var archiveCommit: String = ""
+
   fun catalog(): Catalog = Catalog.read(aefisCourses, guideCourses, subjectAreas, guideSubjects)
+
+  fun archive(): Archive = archive?.let { Archive.read(it, archiveCommit) } ?: Archive.EMPTY
 }
 
 @Command(
@@ -115,6 +130,18 @@ class BuildCommand : Callable<Int> {
 
   @Mixin lateinit var options: BuildOptions
 
+  @Option(names = ["--release-tag"], description = ["The release the database is built for."])
+  var releaseTag: String = ""
+
+  @Option(names = ["--course-data-commit"], description = ["The course-data commit built from."])
+  var courseDataCommit: String = ""
+
+  @Option(
+    names = ["--extractor-digest"],
+    description = ["The digest of the extractor image course-data pins."],
+  )
+  var extractorDigest: String = ""
+
   override fun call(): Int {
     val report =
       try {
@@ -129,6 +156,8 @@ class BuildCommand : Callable<Int> {
           published,
           options.catalog(),
           cleanGrades = options.cleanGrades,
+          archive = options.archive(),
+          release = ReleaseInfo(releaseTag, courseDataCommit, extractorDigest),
         )
       } catch (e: MissingCodes) {
         System.err.println(e.message)
@@ -176,6 +205,7 @@ class FixtureCommand : Callable<Int> {
           catalog = options.catalog(),
           subset = true,
           cleanGrades = options.cleanGrades,
+          archive = options.archive(),
         )
       )
     } finally {

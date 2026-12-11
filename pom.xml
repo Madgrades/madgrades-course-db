@@ -200,6 +200,7 @@
                     <!-- Generated protobuf classes aren't ours to test. -->
                     <excludes>
                         <exclude>com/madgrades/coursedb/config/**</exclude>
+                        <exclude>com/madgrades/coursedb/archive/**</exclude>
                     </excludes>
                 </configuration>
                 <executions>
