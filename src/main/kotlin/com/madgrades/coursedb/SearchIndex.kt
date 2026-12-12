@@ -5,10 +5,10 @@ import java.nio.file.Path
 import java.sql.Connection
 
 /**
- * Full-text search tables for courses, their descriptions, subjects and instructors, which [Search]
- * queries. Each is an FTS5 table whose `aliases` column holds the synonyms of the words in its
- * other columns, so a query for "ii" finds "Calculus 2" and one for "jim" finds "James" without
- * expanding the query.
+ * Full-text search tables for courses, subjects and instructors, which [Search] queries, and for
+ * course descriptions, which the API searches. Each but the descriptions' is an FTS5 table whose
+ * `aliases` column holds the synonyms of the words in its other columns, so a query for "ii" finds
+ * "Calculus 2" and one for "jim" finds "James" without expanding the query.
  */
 object SearchIndex {
   /** The tokenizer every search table uses, which [Search] splits queries like. */
