@@ -17,7 +17,7 @@ data class ReleaseInfo(
  */
 object Editions {
   /** Bumped when the provenance or fact tables change shape. */
-  const val SCHEMA_VERSION = 1
+  const val SCHEMA_VERSION = 2
 
   fun write(db: Connection, archive: Archive, release: ReleaseInfo) {
     db.execute(
@@ -29,14 +29,20 @@ object Editions {
         "n INTEGER NOT NULL CHECK (n >= 1), url TEXT NOT NULL, fetched_at TEXT NOT NULL, " +
         "published_on TEXT, sha256 TEXT NOT NULL, " +
         "supersedes INTEGER REFERENCES source_edition(seq), UNIQUE (source_id, key, n)) STRICT",
+      // asset_url: the file's copy in the archive's archive-assets release when it is kept there
+      // rather than in git, as a catalog PDF is; NULL for a file in git at archive_commit.
       "CREATE TABLE source_file (source_file_id INTEGER PRIMARY KEY, " +
         "seq INTEGER NOT NULL REFERENCES source_edition, path TEXT NOT NULL, " +
-        "archive_commit TEXT NOT NULL, UNIQUE (seq, path)) STRICT",
+        "archive_commit TEXT NOT NULL, asset_url TEXT, UNIQUE (seq, path)) STRICT",
+      "CREATE TEMP TABLE archive_asset (path TEXT PRIMARY KEY, asset_url TEXT NOT NULL)",
       "CREATE TABLE release_info (release_tag TEXT NOT NULL, built_at TEXT NOT NULL, " +
         "max_seq INTEGER NOT NULL, archive_commit TEXT NOT NULL, " +
         "course_data_commit TEXT NOT NULL, extractor_digest TEXT NOT NULL, " +
         "schema_version INTEGER NOT NULL) STRICT",
     )
+    db.batch("INSERT INTO archive_asset VALUES (?, ?)", archive.assets.entries.toList()) {
+      listOf(it.key, Archive.ASSETS_URL + it.value)
+    }
     db.batch("INSERT INTO source VALUES (?, ?, ?, ?)", archive.sources) {
       listOf(it.id, it.publisher, it.policy, it.landingUrl)
     }
@@ -75,12 +81,14 @@ object Editions {
   fun fileId(db: Connection, edition: Edition, path: String): Long {
     db
       .prepareStatement(
-        "INSERT OR IGNORE INTO source_file (seq, path, archive_commit) " +
-          "SELECT ?, ?, archive_commit FROM release_info"
+        "INSERT OR IGNORE INTO source_file (seq, path, archive_commit, asset_url) " +
+          "SELECT ?, ?, archive_commit, " +
+          "(SELECT asset_url FROM temp.archive_asset WHERE path = ?) FROM release_info"
       )
       .use {
         it.setInt(1, edition.seq)
         it.setString(2, path)
+        it.setString(3, path)
         it.executeUpdate()
       }
     return db

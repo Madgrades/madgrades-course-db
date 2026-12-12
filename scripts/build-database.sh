@@ -37,6 +37,12 @@ for name in $(gh api "repos/Madgrades/madgrades-pdf-archive/contents/manifest?re
   --jq '.[].name | select(endswith(".tsv"))'); do
   archive_file "manifest/$name"
 done
+# Each edition folder's files.tsv, which names the release asset of every file kept outside git.
+for path in $(gh api "repos/Madgrades/madgrades-pdf-archive/git/trees/$archive_commit?recursive=1" \
+  --jq '.tree[].path | select(endswith("/files.tsv"))'); do
+  mkdir -p "$out/archive/$(dirname "$path")"
+  archive_file "$path"
+done
 
 published=()
 if gh release download --repo Madgrades/madgrades-course-db --pattern course-db.sqlite.gz \
