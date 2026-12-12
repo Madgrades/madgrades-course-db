@@ -235,6 +235,27 @@ class CatalogFactsTest {
   }
 
   @Test
+  fun `indexes each course's current description as its search row`() {
+    courses()
+    edition("2024-25.1", Entry("COMP SCI 200", "Learn to program"), Entry("MATH 100", "Count"))
+    edition("2024-25.2", Entry("COMP SCI 200", "Learn to program"), Entry("MATH 100", "Count"))
+    edition("2025-26.1", Entry("COMP SCI 200", "Learn to program"), Entry("MATH 100", ""))
+    build()
+
+    assertThat(
+        query(
+          output,
+          "SELECT c.course_number FROM course_description_search d " +
+            "JOIN course_search s ON s.rowid = d.rowid JOIN courses c ON c.course_id = s.course_id " +
+            "WHERE course_description_search MATCH 'program*' AND d.course_id = s.course_id",
+        )
+      )
+      .containsExactly(listOf("200"))
+    assertThat(query(output, "SELECT count(*) FROM course_description_search"))
+      .containsExactly(listOf("1"))
+  }
+
+  @Test
   fun `cites the newest edition printing each fact, without a version for a move`() {
     courses()
     edition("2024-25.1", Entry("COMP SCI 200", "A", "MATH 96", "full", page = 10))
