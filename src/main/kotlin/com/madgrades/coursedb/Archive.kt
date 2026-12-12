@@ -4,6 +4,7 @@ import com.google.protobuf.TextFormat
 import com.madgrades.coursedb.archive.SourceRegistry
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
@@ -40,9 +41,16 @@ data class Edition(
 
 /**
  * The editions madgrades-pdf-archive has archived, at the commit [commit] that course-data's
- * `pdf-archive.rev` pins.
+ * `pdf-archive.rev` pins. [assets] maps each file kept outside git, such as a catalog's
+ * `catalog/2026-27-spring/courses.pdf`, to its asset in the `archive-assets` release, named by its
+ * sha256, as the edition folder's `files.tsv` lists it.
  */
-class Archive(val sources: List<SourceEntry>, val editions: List<Edition>, val commit: String) {
+class Archive(
+  val sources: List<SourceEntry>,
+  val editions: List<Edition>,
+  val commit: String,
+  val assets: Map<String, String> = emptyMap(),
+) {
   val maxSeq: Int
     get() = editions.maxOfOrNull { it.seq } ?: 0
 
@@ -72,9 +80,14 @@ class Archive(val sources: List<SourceEntry>, val editions: List<Edition>, val c
   companion object {
     val EMPTY = Archive(emptyList(), emptyList(), "")
 
+    /** Where the archive keeps its large files, each named by its sha256. */
+    const val ASSETS_URL =
+      "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/"
+
     /**
-     * Reads the archive's `sources.textproto` and each `manifest/<source>.tsv` from [dir], a copy
-     * of those files at [commit]. Fields later added to the registry are ignored.
+     * Reads the archive's `sources.textproto`, each `manifest/<source>.tsv` and each folder
+     * edition's `files.tsv` from [dir], a copy of those files at [commit]. Fields later added to
+     * the registry are ignored.
      */
     fun read(dir: Path, commit: String): Archive {
       val registry = SourceRegistry.newBuilder()
@@ -102,7 +115,30 @@ class Archive(val sources: List<SourceEntry>, val editions: List<Edition>, val c
         require(it.sourceId in known) { "${it.editionId}: no source ${it.sourceId}" }
       }
       require(editions.map { it.seq }.toSet().size == editions.size) { "a seq is used twice" }
-      return Archive(sources, editions.sortedBy { it.seq }, commit)
+      val assets =
+        editions
+          .filter { it.path.endsWith("/") }
+          .map { it.path to dir.resolve(it.path).resolve("files.tsv") }
+          .filter { (_, files) -> files.isRegularFile() }
+          .flatMap { (folder, files) -> readFiles(files, folder) }
+          .toMap()
+      return Archive(sources, editions.sortedBy { it.seq }, commit, assets)
+    }
+
+    /** A `files.tsv`'s files kept as release assets, by their path under [folder]. */
+    private fun readFiles(path: Path, folder: String): List<Pair<String, String>> {
+      val lines = Files.readAllLines(path).filter { it.isNotEmpty() }
+      val header = lines.first().split('\t')
+      return lines.drop(1).mapIndexedNotNull { i, line ->
+        val fields = line.split('\t')
+        require(fields.size == header.size) { "$path:${i + 2}: expected ${header.size} fields" }
+        val row = header.zip(fields).toMap()
+        val asset = row.getValue("asset")
+        require(asset.isEmpty() || asset == row.getValue("sha256") + ".pdf") {
+          "$path:${i + 2}: asset $asset isn't named by its sha256"
+        }
+        asset.ifEmpty { null }?.let { folder + row.getValue("name") to it }
+      }
     }
 
     private fun readManifest(path: Path, sourceId: String): List<Edition> {

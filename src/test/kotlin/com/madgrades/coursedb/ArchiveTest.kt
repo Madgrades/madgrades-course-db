@@ -26,6 +26,25 @@ class ArchiveTest {
   }
 
   @Test
+  fun `reads each folder edition's release assets from its files tsv`() {
+    val archive = writeArchive(dir)
+    assertThat(archive.assets)
+      .containsExactly("catalog/2017-18-spring/courses.pdf", "$COURSES_SHA.pdf")
+  }
+
+  @Test
+  fun `refuses an asset not named by its sha256`() {
+    writeArchive(dir)
+    val files = dir.resolve("archive/catalog/2017-18-spring/files.tsv")
+    Files.writeString(files, Files.readString(files).replace("$COURSES_SHA.pdf", "other.pdf"))
+    val error =
+      org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+        Archive.read(dir.resolve("archive"), "archc0mmit")
+      }
+    assertThat(error).hasMessageThat().contains("isn't named by its sha256")
+  }
+
+  @Test
   fun `writes the provenance tables`() {
     val archive = writeArchive(dir)
     CourseDataDb(dir.resolve("db.sqlite")).connect().use { db ->
@@ -56,10 +75,28 @@ class ArchiveTest {
         assertThat(it.getInt(1)).isEqualTo(1)
         assertThat(it.getString(2)).isEqualTo("archc0mmit")
       }
+      // The spring catalog's courses.pdf is a release asset; its undergrad.pdf isn't listed.
+      Editions.fileId(db, archive.editions[1], "catalog/2017-18-spring/undergrad.pdf")
+      val files = buildMap {
+        db.query("SELECT path, asset_url FROM source_file") {
+          put(it.getString(1), it.getString(2))
+        }
+      }
+      assertThat(files)
+        .containsExactly(
+          "catalog/2017-18-spring/courses.pdf",
+          "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/" +
+            "$COURSES_SHA.pdf",
+          "catalog/2017-18-spring/undergrad.pdf",
+          null,
+        )
     }
   }
 
   companion object {
+    private const val COURSES_SHA =
+      "1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c"
+
     private const val HEADER =
       "seq\tedition_id\tkey\tn\tpath\turl\tfetched_at\tpublished_on\tsha256\tbytes\t" +
         "text_sha256\tsupersedes\tkind\tnote"
@@ -116,6 +153,18 @@ class ArchiveTest {
             ),
             manifestRow(3, "ay:2018-19", 1, "catalog/2018-19-fall/"),
             manifestRow(4, "ay:2017-18", 3, "catalog/2017-18-fall-2017-06-23/"),
+          )
+          .joinToString("\n", postfix = "\n"),
+      )
+      // The spring catalog's files: courses.pdf as a release asset, a note kept in git.
+      Files.createDirectories(archive.resolve("catalog/2017-18-spring"))
+      Files.writeString(
+        archive.resolve("catalog/2017-18-spring/files.tsv"),
+        listOf(
+            "name\tbytes\tsha256\ttext_sha256\turl\tasset",
+            "courses.pdf\t10\t$COURSES_SHA\tt\thttps://guide.wisc.edu/pdf/courses.pdf\t" +
+              "$COURSES_SHA.pdf",
+            "note.txt\t1\tabc\tt\thttps://guide.wisc.edu/note.txt\t",
           )
           .joinToString("\n", postfix = "\n"),
       )
