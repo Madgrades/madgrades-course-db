@@ -20,6 +20,10 @@ class MaterializedViewsTest {
           "1224,266,300,1,Programming II,266-300,",
           "1232,266,300,1,Programming II,266-300,",
           "1222,560,302,1,Redacted,560-302,",
+          // Two topics numbered alike, each with a section 001, the second cross-listed.
+          "1224,560,302,1,Topic A,560-302,",
+          "1224,560,302,2,Topic B,266-302,",
+          "1224,266,302,1,Topic B,266-302,",
         )
         .subjects("266,COMP SCI,Computer Sciences,", "560,MATH,Mathematics,")
         .instructors("1,ONE", "2,TWO", "3,", "4,FOUR", "5,FIVE")
@@ -30,6 +34,8 @@ class MaterializedViewsTest {
           "1224,266,300,1,A1,LEC,001",
           "1222,560,302,1,A1,LEC,001",
           "1232,266,300,1,A1,LEC,001",
+          "1224,560,302,1,A1,LEC,001",
+          "1224,560,302,2,A1,LEC,001",
         )
         .teachings(
           "1222,266,300,1,A1,LEC,001,1",
@@ -38,7 +44,6 @@ class MaterializedViewsTest {
           "1222,266,300,1,A1,LEC,002,2",
           "1224,266,300,1,A1,LEC,001,1",
           "1222,560,302,1,A1,LEC,001,3",
-          // A listing with no offering.
           "1224,560,302,1,A1,LEC,001,3",
           // Taught, but no grades yet.
           "1232,266,300,1,A1,LEC,001,4",
@@ -50,7 +55,8 @@ class MaterializedViewsTest {
           "1222,266,300,002,0,1,0,0,0,0,1",
           "1224,266,300,001,0,0,0,0,3,0,0,2,0,0,0,0,0,0,0,0",
           "1222,560,302,001,,,,,,,",
-          // Without a course offering: instructor 3's, but no course's.
+          // Without a course offering, as section 001 could be either topic's: instructor 3's, but
+          // no course's.
           "1224,560,302,001,1,0,0,0,0,0,0",
         )
     output = dir.resolve("madgrades.sqlite")
@@ -186,7 +192,7 @@ class MaterializedViewsTest {
       .containsExactly(
         listOf("1", "300", "2", "3", "0", "2", "1222", "1224"),
         listOf("2", "300", "2", "0", "1", "2", "1222", "1222"),
-        listOf("3", "302", "0", "0", "0", "0", "1222", "1222"),
+        listOf("3", "302", "0", "0", "0", "0", "1222", "1224"),
         listOf("4", "300", "0", "0", "0", "0", "1232", "1232"),
       )
       .inOrder()
@@ -231,6 +237,7 @@ class MaterializedViewsTest {
       )
       .containsExactly(
         listOf("266", "300", "9", "3", "2.6111"),
+        listOf("266", "302", "0", "0", null),
         listOf("560", "302", "0", "0", null),
       )
       .inOrder()

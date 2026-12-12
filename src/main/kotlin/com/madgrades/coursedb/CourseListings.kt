@@ -64,8 +64,10 @@ object CourseListings {
       )
     }
     db.execute(
-      "CREATE TABLE course_listings (course_id TEXT NOT NULL, position INTEGER NOT NULL, " +
-        "subject_code TEXT NOT NULL, PRIMARY KEY (course_id, position)) WITHOUT ROWID"
+      "CREATE TABLE course_listings (course_id TEXT NOT NULL REFERENCES courses, " +
+        "position INTEGER NOT NULL, " +
+        "subject_code TEXT NOT NULL REFERENCES subjects (subject_code), " +
+        "PRIMARY KEY (course_id, position)) WITHOUT ROWID"
     )
     db.batch(
       "INSERT INTO course_listings VALUES (?, ?, ?)",
