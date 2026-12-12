@@ -61,6 +61,9 @@ object Programs {
       Triple(
         "program_requirement_group",
         "group_number INTEGER NOT NULL, section TEXT NOT NULL, label TEXT, " +
+          "rule TEXT CHECK (rule IN ('all', 'courses', 'credits')), " +
+          "rule_count INTEGER CHECK (CASE WHEN rule IN ('courses', 'credits') " +
+          "THEN rule_count > 0 ELSE rule_count IS NULL END), " +
           "credits_min INTEGER, credits_max INTEGER, source_page INTEGER, source_column INTEGER",
         ", group_number",
       ),
@@ -167,6 +170,8 @@ object Programs {
               it.getValue("group").toInt(),
               it.getValue("section"),
               it.getValue("label").ifEmpty { null },
+              it.getValue("rule").ifEmpty { null },
+              it.getValue("rule_count").toIntOrNull(),
               it.getValue("credits_min").toIntOrNull(),
               it.getValue("credits_max").toIntOrNull(),
             )

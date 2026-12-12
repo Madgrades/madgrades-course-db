@@ -54,9 +54,9 @@ class ProgramsTest {
     table(
       "program_requirement_group",
       name,
-      "program,group,section,label,credits_min,credits_max,page,column",
-      "1,1,Requirements,Calculus,5,10,${page + 1},1",
-      "1,2,Electives,,,,${page + 2},2",
+      "program,group,section,label,rule,rule_count,credits_min,credits_max,page,column",
+      "1,1,Requirements,Calculus (complete one),courses,1,5,10,${page + 1},1",
+      "1,2,Electives,,all,,,,${page + 2},2",
     )
     table(
       "program_requirement_item",
@@ -215,13 +215,23 @@ class ProgramsTest {
     assertThat(
         query(
           output,
-          "SELECT group_number, section, label, credits_min, credits_max, source_page, source_column " +
-            "FROM current_program_requirement_group ORDER BY group_number",
+          "SELECT group_number, section, label, rule, rule_count, credits_min, credits_max, " +
+            "source_page, source_column FROM current_program_requirement_group ORDER BY group_number",
         )
       )
       .containsExactly(
-        listOf("1", "Requirements", "Calculus", "5", "10", "21", "1"),
-        listOf("2", "Electives", null, null, null, "22", "2"),
+        listOf(
+          "1",
+          "Requirements",
+          "Calculus (complete one)",
+          "courses",
+          "1",
+          "5",
+          "10",
+          "21",
+          "1",
+        ),
+        listOf("2", "Electives", null, "all", null, null, null, "22", "2"),
       )
       .inOrder()
     assertThat(
