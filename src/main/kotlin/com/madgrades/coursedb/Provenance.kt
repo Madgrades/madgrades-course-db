@@ -146,4 +146,72 @@ object Provenance {
       }
     }
   }
+
+  /** The columns `sections` cites its first DIR line with, as `grades` cites its line. */
+  val SECTION_COLUMNS = GRADE_COLUMNS
+
+  /** A section's key in a cleaned DIR CSV, every value as text and blank for none. */
+  private val SECTION_KEY =
+    listOf("subject_code", "course_number", "offer", "session", "component", "section")
+
+  /**
+   * Ensures `sections` carries [SECTION_COLUMNS], preserving values already exported by
+   * `madgrades-extractor` and falling back to each section's first line in `clean/dir/<term>.csv`
+   * in [cleanDirDir] when the input database predates them. Returns how many sections it filled.
+   */
+  fun ensureSections(db: Connection, cleanDirDir: Path?): Int {
+    val existing = mutableSetOf<String>()
+    db.query("SELECT name FROM pragma_table_info('sections')") { existing.add(it.getString(1)) }
+    for (column in SECTION_COLUMNS) {
+      if (column !in existing) db.execute("ALTER TABLE sections ADD COLUMN $column INTEGER")
+    }
+    if (cleanDirDir == null || !Files.isDirectory(cleanDirDir)) return 0
+
+    val neededByTerm = HashMap<Int, HashMap<List<String>, Long>>()
+    val key = SECTION_KEY.joinToString(", ") { "coalesce(CAST($it AS TEXT), '')" }
+    db.query(
+      "SELECT rowid, term_code, $key FROM sections " +
+        "WHERE pdf_page IS NULL AND raw_csv_line IS NULL AND clean_csv_line IS NULL"
+    ) { r ->
+      neededByTerm
+        .getOrPut(r.getInt(2)) { HashMap() }[SECTION_KEY.indices.map { r.getString(it + 3) }] =
+        r.getLong(1)
+    }
+    val updates = mutableListOf<RowUpdate>()
+    for ((term, needed) in neededByTerm.entries.sortedBy { it.key }) {
+      val file = cleanDirDir.resolve("$term.csv")
+      if (Files.isRegularFile(file)) readSectionProvenance(file, needed, updates)
+    }
+    db.batch(
+      "UPDATE sections SET pdf_page = ?, raw_csv_line = ?, clean_csv_line = ? WHERE rowid = ?",
+      updates,
+    ) { u ->
+      listOf(u.pdfPage, u.rawCsvLine, u.cleanCsvLine, u.rowid)
+    }
+    return updates.size
+  }
+
+  /** Adds an update for each section in [needed] at its first line in the DIR CSV [file]. */
+  private fun readSectionProvenance(
+    file: Path,
+    needed: MutableMap<List<String>, Long>,
+    updates: MutableList<RowUpdate>,
+  ) {
+    Files.newBufferedReader(file).use { reader ->
+      val header =
+        parseCsvLine(reader.readLine() ?: return).withIndex().associate { it.value to it.index }
+      val indexes = SECTION_KEY.map { header[it] ?: return }
+      val sourceIdx = header["source"]
+      var lineNumber = 1
+      while (needed.isNotEmpty()) {
+        val line = reader.readLine() ?: break
+        lineNumber++
+        if (line.isEmpty()) continue
+        val fields = parseCsvLine(line)
+        val rowid = needed.remove(indexes.map { fields.getOrElse(it) { "" } }) ?: continue
+        val location = parseSource(sourceIdx?.let { fields.getOrNull(it) })
+        updates.add(RowUpdate(rowid, location.pdfPage, location.rawCsvLine, lineNumber))
+      }
+    }
+  }
 }

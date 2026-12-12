@@ -97,6 +97,7 @@ object Build {
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
       Provenance.ensureAndPopulate(db, cleanGrades)
+      Provenance.ensureSections(db, cleanGrades?.resolveSibling("dir"))
       writeLegacyIds(db, match)
       writeCodes(db, courseCodes, instructorCodes)
       CourseListings.write(db)

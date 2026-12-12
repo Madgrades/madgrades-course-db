@@ -88,7 +88,10 @@ class BuildOptions {
   @Option(
     names = ["--clean-grades"],
     description =
-      ["Directory of clean/grades/<term>.csv for fallback provenance. Default: \${DEFAULT-VALUE}."],
+      [
+        "Directory of clean/grades/<term>.csv for fallback provenance, beside clean/dir for the " +
+          "sections'. Default: \${DEFAULT-VALUE}."
+      ],
   )
   var cleanGrades: Path = Path.of("course-data/clean/grades")
 
