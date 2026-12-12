@@ -123,7 +123,7 @@ class MainTest {
         summary +
           "Grades without a course offering: 0\n" +
           "Courses with a full title: 1 of 2\n" +
-          "Subjects with a display name: 0 of 0\n" +
+          "Subjects with a display name: 0 of 1\n" +
           "Codes: 2 of 4 to 4 characters for courses, 0 for instructors\n"
       )
     assertThat(Files.exists(output)).isTrue()

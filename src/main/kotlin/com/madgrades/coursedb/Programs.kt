@@ -48,6 +48,23 @@ object Programs {
       "source_file_id INTEGER NOT NULL REFERENCES source_file"
 
   /** Each table's columns between the keys and the provenance, and its primary key's rest. */
+  /** Each current table's foreign keys; the history file has no current rows to refer to. */
+  private val CURRENT_KEYS =
+    mapOf(
+      // A parent and its options are written in one statement, so the check waits for the commit.
+      "program" to
+        "FOREIGN KEY (parent_key) REFERENCES current_program (program_key) " +
+          "DEFERRABLE INITIALLY DEFERRED, ",
+      "program_requirement_group" to
+        "FOREIGN KEY (program_key) REFERENCES current_program (program_key), ",
+      "program_requirement_item" to
+        "FOREIGN KEY (program_key, group_number) " +
+          "REFERENCES current_program_requirement_group (program_key, group_number), ",
+      "program_requirement_range" to
+        "FOREIGN KEY (program_key, group_number) " +
+          "REFERENCES current_program_requirement_group (program_key, group_number), ",
+    )
+
   private val TABLES =
     listOf(
       Triple(
@@ -220,7 +237,8 @@ object Programs {
     for ((name, columns, key) in TABLES) {
       val all = "$KEYS, $columns, $PROVENANCE"
       db.execute(
-        "CREATE TABLE current_$name ($all, PRIMARY KEY (program_key$key)) STRICT",
+        "CREATE TABLE current_$name ($all, ${CURRENT_KEYS.getValue(name)}" +
+          "PRIMARY KEY (program_key$key)) STRICT",
         "CREATE TABLE ${name}_history ($all, " +
           "superseded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
           "CHECK (superseded_seq > recorded_seq), " +

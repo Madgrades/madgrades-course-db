@@ -57,6 +57,8 @@ object Build {
     }
     Files.copy(input, output, REPLACE_EXISTING)
     return DriverManager.getConnection("jdbc:sqlite:$output").use { db ->
+      // Every foreign key is enforced as rows are written, and Keys.check finds any left broken.
+      db.execute("PRAGMA foreign_keys = ON")
       db.autoCommit = false
       val courses = Courses.group(Offerings.read(db), splits)
       val match = LegacyMatches.match(legacy, courses)
@@ -96,6 +98,7 @@ object Build {
       InstructorNames.normalizeTable(db)
       linkOfferings(db, courses)
       val unlinked = linkGrades(db, courses)
+      Keys.write(db)
       Provenance.ensureAndPopulate(db, cleanGrades)
       Provenance.ensureSections(db, cleanGrades?.resolveSibling("dir"))
       writeLegacyIds(db, match)
@@ -107,6 +110,7 @@ object Build {
       MaterializedViews.write(db)
       MaterializedViews.check(db)
       SearchIndex.write(db, courseSynonyms, nicknames)
+      Keys.check(db)
       db.commit()
       db.autoCommit = true
       HistoryAsset.move(db, history)
@@ -240,7 +244,8 @@ object Build {
     db.execute(
       "CREATE TABLE courses (course_id TEXT PRIMARY KEY, course_number TEXT, title TEXT, " +
         "full_title TEXT, code TEXT NOT NULL UNIQUE)",
-      "CREATE TABLE course_offerings (course_offering_id TEXT PRIMARY KEY, course_id TEXT, " +
+      "CREATE TABLE course_offerings (course_offering_id TEXT PRIMARY KEY, " +
+        "course_id TEXT NOT NULL REFERENCES courses, " +
         "term_code INTEGER, course_number TEXT, title TEXT)",
       "CREATE INDEX course_offerings_course ON course_offerings (course_id)",
     )
@@ -355,7 +360,7 @@ object Build {
         "assigned_course_id TEXT NOT NULL, course_id TEXT NOT NULL REFERENCES courses) " +
         "WITHOUT ROWID",
       "CREATE TABLE instructor_codes (code TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE, " +
-        "instructor_id TEXT NOT NULL) WITHOUT ROWID",
+        "instructor_id TEXT NOT NULL REFERENCES instructors (instructor_id)) WITHOUT ROWID",
       "ALTER TABLE instructors ADD COLUMN code TEXT",
     )
     db.batch("INSERT INTO course_codes VALUES (?, ?, ?, ?)", courses.rows) { r ->

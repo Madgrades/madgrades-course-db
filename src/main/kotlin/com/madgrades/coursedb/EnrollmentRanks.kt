@@ -36,7 +36,10 @@ object EnrollmentRanks {
         "recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
         "source_file_id INTEGER NOT NULL REFERENCES source_file"
     db.execute(
-      "CREATE TABLE current_enrollment_rank ($columns, PRIMARY KEY (entity_kind, entity_id, period_id)) STRICT",
+      // Courses are the only entities ranked so far; another kind needs its own foreign key.
+      "CREATE TABLE current_enrollment_rank ($columns, CHECK (entity_kind = 'course'), " +
+        "FOREIGN KEY (entity_id) REFERENCES courses, " +
+        "PRIMARY KEY (entity_kind, entity_id, period_id)) STRICT",
       "CREATE TABLE enrollment_rank_history ($columns, " +
         "superseded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
         "CHECK (superseded_seq > recorded_seq), " +

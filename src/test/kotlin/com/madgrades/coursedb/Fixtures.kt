@@ -21,6 +21,10 @@ internal class CourseDataDb(val path: Path) {
             "offer INTEGER, session TEXT, component TEXT, section TEXT)"
         )
         s.execute(
+          "CREATE TABLE meetings (term_code INTEGER, subject_code TEXT, course_number TEXT, " +
+            "offer INTEGER, session TEXT, component TEXT, section TEXT, start_time TEXT)"
+        )
+        s.execute(
           "CREATE TABLE teachings (term_code INTEGER, subject_code TEXT, course_number TEXT, " +
             "offer INTEGER, session TEXT, component TEXT, section TEXT, instructor_id TEXT)"
         )
@@ -41,11 +45,45 @@ internal class CourseDataDb(val path: Path) {
     }
   }
 
-  fun offerings(vararg rows: String) = insert("offerings", 7, rows)
+  /** Offerings, and a bare row for each subject not in `subjects` yet, as course-data has. */
+  fun offerings(vararg rows: String) = apply {
+    for (row in rows) {
+      val subject = row.split(',')[1]
+      if (!exists("subjects", "subject_code", listOf(subject)))
+        insert("subjects", 1, arrayOf(subject))
+      insert("offerings", 7, arrayOf(row))
+    }
+  }
 
   fun sections(vararg rows: String) = insert("sections", 7, rows)
 
-  fun teachings(vararg rows: String) = insert("teachings", 8, rows)
+  /** Teachings, and the section of each that isn't already there. */
+  fun teachings(vararg rows: String) = apply {
+    for (row in rows) {
+      val section = row.split(',').take(7)
+      if (
+        !exists(
+          "sections",
+          "term_code, subject_code, course_number, offer, session, component, section",
+          section,
+        )
+      )
+        sections(section.joinToString(","))
+      insert("teachings", 8, arrayOf(row))
+    }
+  }
+
+  private fun exists(table: String, columns: String, values: List<String>): Boolean =
+    connect().use { db ->
+      db
+        .prepareStatement(
+          "SELECT 1 FROM $table WHERE " + columns.split(", ").joinToString(" AND ") { "$it IS ?" }
+        )
+        .use { s ->
+          values.forEachIndexed { i, f -> s.setObject(i + 1, f.ifEmpty { null }) }
+          s.executeQuery().use { it.next() }
+        }
+    }
 
   /**
    * Grade rows: term, subject, number, section, then A, AB, B, BC, C, D and F counts, and
@@ -66,7 +104,18 @@ internal class CourseDataDb(val path: Path) {
     }
   }
 
-  fun subjects(vararg rows: String) = insert("subjects", 4, rows)
+  /** Subjects, filling in a bare row [offerings] added. */
+  fun subjects(vararg rows: String) = apply {
+    connect().use { db ->
+      db.prepareStatement("DELETE FROM subjects WHERE subject_code = ? AND name IS NULL").use { s ->
+        for (row in rows) {
+          s.setString(1, row.split(',')[0])
+          s.executeUpdate()
+        }
+      }
+    }
+    insert("subjects", 4, rows)
+  }
 
   fun instructors(vararg rows: String) = insert("instructors", 2, rows)
 

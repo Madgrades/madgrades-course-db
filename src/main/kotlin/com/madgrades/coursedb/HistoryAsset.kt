@@ -11,9 +11,20 @@ import java.sql.Connection
  * the served file holds only what visitors read.
  */
 object HistoryAsset {
-  /** Tables the history file copies so its rows can be read on their own. */
+  /**
+   * Tables the history file copies so its rows can be read on their own, and every foreign key of
+   * the current tables it copies names a row: `courses` for the catalog facts and ranks.
+   */
   private val SHARED =
-    listOf("source", "source_edition", "source_file", "release_info", "period", "period_member")
+    listOf(
+      "source",
+      "source_edition",
+      "source_file",
+      "release_info",
+      "period",
+      "period_member",
+      "courses",
+    )
 
   /**
    * Moves [db]'s `_history` tables to a new database at [history], with each fact's current table

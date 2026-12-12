@@ -258,7 +258,7 @@ object CatalogFacts {
     db.execute(
       "CREATE TABLE current_course_requisite_edge (" +
         "course_id TEXT NOT NULL REFERENCES current_course_requisite(course_id), " +
-        "required_course_id TEXT NOT NULL, " +
+        "required_course_id TEXT NOT NULL REFERENCES courses, " +
         "kind TEXT NOT NULL CHECK (kind IN ('required', 'one_of', 'concurrent')), " +
         "PRIMARY KEY (course_id, required_course_id, kind)) STRICT"
     )
@@ -367,7 +367,8 @@ object CatalogFacts {
       },
   ) {
     db.execute(
-      "CREATE TABLE current_$name ($columns, PRIMARY KEY (course_id)) STRICT",
+      "CREATE TABLE current_$name ($columns, " +
+        "FOREIGN KEY (course_id) REFERENCES courses, PRIMARY KEY (course_id)) STRICT",
       "CREATE TABLE ${name}_history ($columns, " +
         "superseded_seq INTEGER NOT NULL REFERENCES source_edition(seq), " +
         "CHECK (superseded_seq > recorded_seq), " +

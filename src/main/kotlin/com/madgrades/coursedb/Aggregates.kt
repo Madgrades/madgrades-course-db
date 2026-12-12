@@ -80,13 +80,10 @@ object Aggregates {
 
   fun write(db: Connection) {
     db.createStatement().use { s ->
-      // The API joins each totals row to its subject or instructor by key; a unique key lets SQLite
-      // skip that join when a query reads only the totals. course-data's keys are unique already.
-      s.execute("CREATE UNIQUE INDEX subjects_key ON subjects (subject_code)")
-      s.execute("CREATE UNIQUE INDEX instructors_key ON instructors (instructor_id)")
       for (t in TABLES) {
         s.execute(
-          "CREATE TABLE ${t.name} (${t.key} TEXT NOT NULL PRIMARY KEY, " +
+          "CREATE TABLE ${t.name} (" +
+            "${t.key} TEXT NOT NULL PRIMARY KEY REFERENCES ${t.resources} (${t.key}), " +
             "graded INTEGER NOT NULL, grade_reports INTEGER NOT NULL, gpa REAL)"
         )
         s.execute(
