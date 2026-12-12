@@ -137,6 +137,7 @@ Courses, subjects and instructors are searched with SQLite's [FTS5](https://www.
 - A course is also indexed by its subjects' abbreviations without spaces ("compsci", "ece") and their initials ("cs"), and by each word of its titles once, so a course renamed several times doesn't rank higher. Its titles are its report titles and its full title, and its subjects' names their names and display names, so either's words find it.
 - Among similar matches, courses and instructors with more graded students rank higher, so "spanish" lists the Spanish courses most students take first.
 - Synonyms and nicknames from `config/` go into the indexed text, in a lower-weighted column, so queries need no expansion.
+- `course_description_search` indexes each course's current Guide description, numbered as its `course_search` row, in a table of its own so a search can rank description matches below matches of a course's number, subjects and titles. It adds about 4 MB.
 - When a query finds fewer than 5 results, it's retried with each word also matching the indexed words one typo away, from the index's vocabulary.
 
 Courses match any of a query's words, subjects and instructors all of them. The `search` command runs these queries, for the API to copy.

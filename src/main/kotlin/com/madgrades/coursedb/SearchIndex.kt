@@ -5,9 +5,10 @@ import java.nio.file.Path
 import java.sql.Connection
 
 /**
- * Full-text search tables for courses, subjects and instructors, which [Search] queries. Each is an
- * FTS5 table whose `aliases` column holds the synonyms of the words in its other columns, so a
- * query for "ii" finds "Calculus 2" and one for "jim" finds "James" without expanding the query.
+ * Full-text search tables for courses, their descriptions, subjects and instructors, which [Search]
+ * queries. Each is an FTS5 table whose `aliases` column holds the synonyms of the words in its
+ * other columns, so a query for "ii" finds "Calculus 2" and one for "jim" finds "James" without
+ * expanding the query.
  */
 object SearchIndex {
   /** The tokenizer every search table uses, which [Search] splits queries like. */
@@ -24,6 +25,10 @@ object SearchIndex {
           "titles, aliases, tokenize = '$TOKENIZER')"
       )
       s.execute(
+        "CREATE VIRTUAL TABLE course_description_search USING fts5(course_id UNINDEXED, " +
+          "description, tokenize = '$TOKENIZER')"
+      )
+      s.execute(
         "CREATE VIRTUAL TABLE subject_search USING fts5(subject_code UNINDEXED, abbreviation, " +
           "name, aliases, tokenize = '$TOKENIZER')"
       )
@@ -33,6 +38,7 @@ object SearchIndex {
       )
     }
     writeCourses(db, courseSynonyms)
+    writeDescriptions(db)
     writeSubjects(db, courseSynonyms)
     writeInstructors(db, nicknames)
   }
@@ -71,6 +77,21 @@ object SearchIndex {
       val subjectText = distinctWords(subjects[id].orEmpty())
       val titleText = distinctWords(titles[id].orEmpty())
       listOf(numbers[id], subjectText, titleText, synonyms.aliases("$subjectText $titleText"), id)
+    }
+  }
+
+  /**
+   * Indexes each course's current Guide description in a table of its own, numbered as its
+   * course_search row, so a search can rank description matches apart from, and below, matches of
+   * its number, subjects and titles.
+   */
+  private fun writeDescriptions(db: Connection) {
+    db.createStatement().use { s ->
+      s.execute(
+        "INSERT INTO course_description_search (rowid, course_id, description) " +
+          "SELECT g.rowid, d.course_id, d.text FROM current_course_description d " +
+          "JOIN course_grades g USING (course_id) WHERE d.text IS NOT NULL"
+      )
     }
   }
 
