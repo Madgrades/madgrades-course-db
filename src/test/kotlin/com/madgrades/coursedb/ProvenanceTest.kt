@@ -145,6 +145,76 @@ class ProvenanceTest {
   }
 
   @Test
+  fun `cites each section's first DIR line, keeping what course-data already has`() {
+    val input =
+      CourseDataDb(dir.resolve("course-data.sqlite"))
+        .offerings(
+          "1264,266,300,1,Programming II,266-300,",
+          "1104,266,300,,Programming II,266-300,",
+        )
+        .subjects("266,COMP SCI,Computer Sciences,")
+        .sections(
+          "1264,266,300,1,A1,LEC,001",
+          "1264,266,300,1,A1,LAB,311",
+          "1264,266,300,1,A1,LAB,312",
+          "1104,266,300,,A1,LEC,001",
+        )
+    input.connect().use { db ->
+      db.execute(
+        "ALTER TABLE sections ADD COLUMN pdf_page INTEGER",
+        "ALTER TABLE sections ADD COLUMN raw_csv_line INTEGER",
+        "ALTER TABLE sections ADD COLUMN clean_csv_line INTEGER",
+        "UPDATE sections SET pdf_page = 9, raw_csv_line = 60, clean_csv_line = 59 " +
+          "WHERE section = '312'",
+      )
+    }
+    val cleanDir = Files.createDirectories(dir.resolve("clean/dir"))
+    val header = "term_code,subject_code,course_number,offer,session,component,section,source"
+    Files.writeString(
+      cleanDir.resolve("1264.csv"),
+      listOf(
+          header,
+          "1264,266,300,1,A1,LEC,001,1264-DIR.csv:40 (page 7)",
+          "1264,266,300,1,A1,LEC,001,1264-DIR.csv:41 (page 8)",
+          "1264,266,300,1,A1,LAB,311,1264-DIR.csv:42 (page 8)",
+        )
+        .joinToString("\n", postfix = "\n"),
+    )
+    Files.writeString(
+      cleanDir.resolve("1104.csv"),
+      listOf(header, "1104,266,300,,A1,LEC,001,1104-DIR.csv:9 (page 2)")
+        .joinToString("\n", postfix = "\n"),
+    )
+
+    val output = dir.resolve("course-db.sqlite")
+    Build.run(
+      input.path,
+      output,
+      emptyList(),
+      emptyList(),
+      codesFor(input.path),
+      cleanGrades = dir.resolve("clean/grades"),
+    )
+
+    CourseDataDb.open(output).use { db ->
+      assertThat(
+          rows(
+            db,
+            "SELECT term_code, component, section, pdf_page, raw_csv_line, clean_csv_line " +
+              "FROM sections ORDER BY term_code, section",
+          )
+        )
+        .containsExactly(
+          listOf("1104", "LEC", "001", "2", "9", "2"),
+          listOf("1264", "LEC", "001", "7", "40", "2"),
+          listOf("1264", "LAB", "311", "8", "42", "4"),
+          listOf("1264", "LAB", "312", "9", "60", "59"),
+        )
+        .inOrder()
+    }
+  }
+
+  @Test
   fun `fixture build populates provenance and matches full build schema`() {
     val input =
       CourseDataDb(dir.resolve("course-data.sqlite"))
