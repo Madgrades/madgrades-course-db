@@ -173,6 +173,35 @@ class TestCodesAppendOnly(unittest.TestCase):
 
 
 class TestDatabaseVetting(unittest.TestCase):
+    def test_a_release_without_a_baseline_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            built = Path(tmp) / "built.sqlite"
+            create_sample_db(built)
+            report = vet_db_pr.inspect_database(
+                db_path=built, published_db_path=None, changed_files=[], require_baseline=True
+            )
+            self.assertFalse(report.all_gates_passed)
+            (gate,) = [g for g in report.gates if g.name == "Baseline to compare with"]
+            self.assertIn("the published database", gate.summary)
+
+    def test_a_failed_gate_passes_when_accepted_for_its_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pub, built = root / "published.sqlite", root / "built.sqlite"
+            create_sample_db(pub)
+            create_sample_db(built, courses=90)
+            gate = "Non-negative growth vs latest release"
+            acceptance = vet_db_pr.vet_catalog.Acceptance("17e46d1", gate, "courses merged")
+            for commit, passed in (("17e46d1abc", True), ("0000000abc", False)):
+                report = vet_db_pr.inspect_database(
+                    db_path=built,
+                    published_db_path=pub,
+                    changed_files=["course-data"],
+                    acceptances=[acceptance],
+                    course_data_commit=commit,
+                )
+                self.assertEqual(report.all_gates_passed, passed, commit)
+
     def test_valid_growth_passes_and_is_auto_merge_eligible(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
