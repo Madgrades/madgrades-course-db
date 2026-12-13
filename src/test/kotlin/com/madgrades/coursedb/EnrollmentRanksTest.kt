@@ -91,4 +91,91 @@ class EnrollmentRanksTest {
         "dapir-top-100:ay:2025-26:1: 3 of 4 ranked courses matched; unmatched: ZOOLOGY 101 (term:1264)"
       )
   }
+
+  /** Builds with a 2025-26 edition of [rows], returning the ranked course numbers and report. */
+  private fun rank(vararg rows: String): Pair<List<List<String?>>, String> {
+    val file = Files.createDirectories(tables.resolve("dapir_rank")).resolve("2025-26.1.csv")
+    Files.write(
+      file,
+      listOf(
+        "edition_id,period_id,scope,rank,subject_code,subject,course_number,title,enrollment"
+      ) + rows.map { "dapir-top-100:ay:2025-26:1,$it" },
+    )
+    val report =
+      Build.run(
+        input.path,
+        output,
+        emptyList(),
+        emptyList(),
+        codesFor(input.path),
+        archive = archive(),
+        sourceTables = tables,
+      )
+    val ranked =
+      CourseDataDb.open(output).use {
+        rows(
+          it,
+          "SELECT c.course_number, r.period_id, r.rank FROM current_enrollment_rank r JOIN courses c ON c.course_id = r.entity_id ORDER BY 2, 1",
+        )
+      }
+    return ranked to report
+  }
+
+  @Test
+  fun `doesn't rank a course that merges other subjects' listings of the number`() {
+    // Cross-listed once, so CHEM, GENETICS and BIOCHEM 990 are one course, taught apart since.
+    input
+      .subjects("224,CHEM,Chemistry,", "514,GENETICS,Genetics,", "200,BIOCHEM,Biochemistry,")
+      .offerings(
+        "1102,224,990,1,Research,224-990,",
+        "1102,514,990,1,Research,224-990,",
+        "1102,200,990,1,Research,224-990,",
+        "1262,224,990,1,Research,224-990,",
+        "1262,514,990,1,Research,514-990,",
+        "1264,200,990,1,Research,200-990,",
+      )
+
+    val (ranked, report) = rank("ay:2025-26,combined,90,,CHEM,990,Research,695")
+
+    assertThat(ranked).isEmpty()
+    assertThat(report)
+      .contains(
+        "0 of 1 ranked courses matched; unmatched: CHEM 990 (ay:2025-26) [course has offerings without them]"
+      )
+  }
+
+  @Test
+  fun `ranks a cross-listed course by all of its subjects`() {
+    input
+      .subjects("266,COMP SCI,Computer Sciences,", "600,E C E,Electrical and Computer Engr,")
+      .offerings(
+        "1262,266,252,1,Intro Computer Engr,266-252,",
+        "1262,600,252,1,Intro Computer Engr,266-252,",
+      )
+
+    val (ranked, report) = rank("term:1262,fall,40,,COMP SCI; E C E,252,Intro Computer Engr,900")
+
+    assertThat(ranked).containsExactly(listOf("252", "term:1262", "40"))
+    assertThat(report).contains("1 of 1 ranked courses matched\n")
+  }
+
+  @Test
+  fun `ranks a cross-listed course by one of its subjects, as lists before 2019-20 print it`() {
+    input
+      .subjects("150,BIOLOGY,Biology,", "970,ZOOLOGY,Zoology,")
+      .offerings("1112,150,101,1,Animal Biology,150-101,", "1112,970,101,1,Animal Biology,150-101,")
+
+    val (ranked, _) = rank("term:1112,fall,3,970,Zoology,101,Animal Biology,1200")
+
+    assertThat(ranked).containsExactly(listOf("101", "term:1112", "3"))
+  }
+
+  @Test
+  fun `ranks a single-listing course merged with nothing`() {
+    input.subjects("224,CHEM,Chemistry,").offerings("1262,224,103,1,General Chem,224-103,")
+
+    val (ranked, _) = rank("ay:2025-26,combined,1,224,Chemistry,103,General Chemistry I,3000")
+
+    assertThat(ranked).containsExactly(listOf("103", "ay:2025-26", "1"))
+  }
 }

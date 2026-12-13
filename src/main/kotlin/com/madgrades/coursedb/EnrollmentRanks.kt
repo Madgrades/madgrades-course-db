@@ -21,7 +21,9 @@ object EnrollmentRanks {
    * Writes `current_enrollment_rank` and its history for [archive]'s editions from [tables],
    * matching each row to one of [courses] by its subject code when DAPIR prints one, else by
    * abbreviation through [matcher]'s rules, and its number, taught in the row's term or, for a
-   * year, in one of its terms. Returns the report's lines.
+   * year, in one of its terms. A course matches only when every one of its offerings of that number
+   * in those terms has all the row's subjects, so a row for one subject's listing doesn't rank a
+   * course that merges other subjects' listings, such as 990 Research. Returns the report's lines.
    */
   fun write(
     db: Connection,
@@ -46,8 +48,8 @@ object EnrollmentRanks {
         "PRIMARY KEY (entity_kind, entity_id, period_id, recorded_seq)) STRICT",
     )
     if (tables == null) return ""
-    val taught = HashMap<Pair<Listing, Int>, UUID>()
-    for (c in courses) for (o in c.offerings) for (l in o.listings) taught[l to o.termCode] = c.id
+    val taught = HashMap<Pair<Listing, Int>, Course>()
+    for (c in courses) for (o in c.offerings) for (l in o.listings) taught[l to o.termCode] = c
     val report = StringBuilder()
     for (chain in archive.chains(SOURCE).values) {
       for ((i, edition) in chain.withIndex()) {
@@ -68,18 +70,41 @@ object EnrollmentRanks {
           val terms =
             TERM.matchEntire(period)?.let { listOf(it.groupValues[1].toInt()) }
               ?: Periods.termCodes(Periods.yearStart(period)!!).take(2)
-          val subjectCodes =
-            row.getValue("subject_code").takeIf { it.isNotEmpty() }?.let { listOf(it) }
-              ?: row.getValue("subject").split(";").flatMap { matcher.subjectCodes(it).orEmpty() }
-          val id =
-            if (number == null) null
+          // Each of the row's subjects as the subject codes it can name: an abbreviation can name
+          // several, as when a subject's code changed.
+          val subjects =
+            row.getValue("subject_code").takeIf { it.isNotEmpty() }?.let { listOf(setOf(it)) }
+              ?: row.getValue("subject").split(";").map {
+                matcher.subjectCodes(it).orEmpty().toSet()
+              }
+          val candidates =
+            if (number == null) emptyList()
             else
-              subjectCodes
+              subjects
+                .flatMap { it }
                 .flatMap { s -> terms.mapNotNull { taught[Listing(s, number) to it] } }
                 .distinct()
-                .singleOrNull()
+          // A course matches only when each of its offerings of the number in the row's terms has
+          // all the row's subjects: a course that once was a cross-listing stays one course, as 990
+          // Research holds CHEM 990 and GENETICS 990 taught apart, and one listing's rank isn't the
+          // rest's. Lists before 2019-20 print a cross-listing under one of its subjects, so the
+          // offering may have more.
+          val matches = candidates.filter { c ->
+            c.offerings
+              .filter { it.termCode in terms && it.courseNumber == number }
+              .all { o -> subjects.all { s -> s.any(o.subjectCodes::contains) } }
+          }
+          val id = matches.singleOrNull()?.id
           if (id == null || !seen.add(id to period)) {
-            unmatched += "${row.getValue("subject")} ${row.getValue("course_number")} ($period)"
+            val reason =
+              when {
+                candidates.isEmpty() -> ""
+                matches.isEmpty() -> " [course has offerings without them]"
+                matches.size > 1 -> " [several courses]"
+                else -> " [ranked twice]"
+              }
+            unmatched +=
+              "${row.getValue("subject")} ${row.getValue("course_number")} ($period)$reason"
             continue
           }
           rows +=
