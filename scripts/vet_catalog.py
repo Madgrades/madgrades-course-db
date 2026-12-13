@@ -29,6 +29,21 @@ from pathlib import Path
 TABLE_BOUND_PCT = 5.0
 FULL_RATE_MAX_DROP_POINTS = 1.0
 UNRESOLVED_MAX_RISE_PCT = 15.0
+
+
+@dataclass(frozen=True)
+class Bounds:
+    count_pct: float
+    full_rate_drop_points: float
+    unresolved_rise_pct: float
+
+
+# An edition against itself in the release before: a re-parse should barely move it.
+SAME_EDITION = Bounds(TABLE_BOUND_PCT, FULL_RATE_MAX_DROP_POINTS, UNRESOLVED_MAX_RISE_PCT)
+# A new edition against the one before it, and the catalog tables in a release that adds one:
+# neighbouring editions differ more (2026-27.1 has 24% more designations and 30% more
+# unresolved references than 2025-26.2), so only a gross change fails.
+NEW_EDITION = Bounds(30.0, 5.0, 50.0)
 # Below this many, a rise is noise; a few more unresolved references are allowed.
 UNRESOLVED_FLOOR = 20
 
@@ -120,10 +135,15 @@ def designation_categories(conn: sqlite3.Connection) -> Counter[str]:
     )
 
 
-def database_checks(conn: sqlite3.Connection, published: sqlite3.Connection | None) -> list[Check]:
-    """The built database's catalog and rank tables against the published release's."""
+def database_checks(
+    conn: sqlite3.Connection,
+    published: sqlite3.Connection | None,
+    bound_pct: float = TABLE_BOUND_PCT,
+) -> list[Check]:
+    """The built database's catalog and rank tables against the release before's. `bound_pct` is
+    wider when the release adds an edition, since the current catalog then moves to it."""
     if published is None:
-        return [Check("Catalog and rank tables vs latest release", True, "no published baseline")]
+        return [Check("Catalog and rank tables vs the release before", True, "no published baseline")]
     counts: list[str] = []
     problems: list[str] = []
     for table, what in CATALOG_TABLES:
@@ -135,13 +155,11 @@ def database_checks(conn: sqlite3.Connection, published: sqlite3.Connection | No
             continue
         change = pct_change(old, new)
         counts.append(f"{table}: {old:,} -> {new:,}" + ("" if change is None else f" ({change:+.1f}%)"))
-        if not within(old, new, TABLE_BOUND_PCT):
-            problems.append(
-                f"{table} ({what}): {old:,} -> {new:,} rows, past +/-{TABLE_BOUND_PCT:.0f}%"
-            )
+        if not within(old, new, bound_pct):
+            problems.append(f"{table} ({what}): {old:,} -> {new:,} rows, past +/-{bound_pct:.0f}%")
     checks = [
         Check(
-            f"Catalog and rank tables within +/-{TABLE_BOUND_PCT:.0f}% of latest release",
+            "Catalog and rank tables within bounds of the release before",
             not problems,
             f"{len(counts)} tables compared" if not problems else f"{len(problems)} tables out of bounds",
             tuple(problems or counts),
@@ -228,30 +246,32 @@ def load_editions(tables: Path) -> list[EditionStats]:
     return [guide_edition(tables, e) for e in guide] + [rank_edition(tables, e) for e in ranks]
 
 
-def compare_edition(old: EditionStats, new: EditionStats, against: str) -> list[str]:
+def compare_edition(
+    old: EditionStats, new: EditionStats, against: str, bounds: Bounds = SAME_EDITION
+) -> list[str]:
     """Why `new` isn't within bounds of `old`, or nothing."""
     label = f"{new.source} {new.edition} vs {against}"
     problems: list[str] = []
     for name, old_count in old.counts:
         new_count = new.count(name)
-        if not within(old_count, new_count, TABLE_BOUND_PCT):
+        if not within(old_count, new_count, bounds.count_pct):
             change = pct_change(old_count, new_count)
             problems.append(
                 f"{label}: {name} {old_count:,} -> {new_count:,}"
-                + ("" if change is None else f" ({change:+.1f}%, bound +/-{TABLE_BOUND_PCT:.0f}%)")
+                + ("" if change is None else f" ({change:+.1f}%, bound +/-{bounds.count_pct:.0f}%)")
             )
     if old.full_rate is not None:
         new_rate = new.full_rate or 0.0
-        if round((old.full_rate - new_rate) * 100.0, 9) > FULL_RATE_MAX_DROP_POINTS:
+        if round((old.full_rate - new_rate) * 100.0, 9) > bounds.full_rate_drop_points:
             problems.append(
                 f"{label}: requisites read in full {old.full_rate:.1%} -> {new_rate:.1%} "
-                f"(bound -{FULL_RATE_MAX_DROP_POINTS:g} point)"
+                f"(bound -{bounds.full_rate_drop_points:g} points)"
             )
-    allowed = max(old.unresolved * (1 + UNRESOLVED_MAX_RISE_PCT / 100.0), old.unresolved + 3)
+    allowed = max(old.unresolved * (1 + bounds.unresolved_rise_pct / 100.0), old.unresolved + 3)
     if old.unresolved >= UNRESOLVED_FLOOR and new.unresolved > allowed:
         problems.append(
             f"{label}: unresolved course references {old.unresolved:,} -> {new.unresolved:,} "
-            f"(bound +{UNRESOLVED_MAX_RISE_PCT:.0f}%)"
+            f"(bound +{bounds.unresolved_rise_pct:.0f}%)"
         )
     return problems
 
@@ -289,7 +309,9 @@ def edition_checks(tables: Path, published_tables: Path | None) -> list[Check]:
             compared += 1
         elif old_editions and e.source in previous:
             # New since the release before: compare it with the edition before it.
-            problems.extend(compare_edition(previous[e.source], e, previous[e.source].edition))
+            problems.extend(
+                compare_edition(previous[e.source], e, previous[e.source].edition, NEW_EDITION)
+            )
             compared += 1
         previous[e.source] = e
     new_keys = {(e.source, e.edition) for e in editions}
@@ -298,7 +320,7 @@ def edition_checks(tables: Path, published_tables: Path | None) -> list[Check]:
 
     checks = [
         Check(
-            "Per-edition catalog and rank coverage vs latest release",
+            "Per-edition catalog and rank coverage vs the release before",
             not problems,
             (
                 "no published baseline"
@@ -340,6 +362,19 @@ class Acceptance:
     reason: str
 
 
+# Gates that judge how much the data changed, which a person can accept for one course-data commit.
+# The others (integrity, missing tables, keys, ledgers, the baseline) check that the build is
+# sound and can't be accepted.
+ACCEPTABLE_GATES = (
+    "Non-negative growth vs the release before",
+    "Catalog and rank tables within bounds of the release before",
+    "Requisites read in full drop <= 1 point",
+    "Every designation category kept",
+    "Per-edition catalog and rank coverage vs the release before",
+    "No two editions with identical counts",
+)
+
+
 def read_acceptances(path: Path) -> list[Acceptance]:
     """`config/accepted-data-changes.tsv`: a failed gate a person checked and accepted, for one
     course-data commit only, so it lapses by itself once course-data moves on."""
@@ -349,8 +384,13 @@ def read_acceptances(path: Path) -> list[Acceptance]:
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        commit, gate, reason = line.split("\t", 2)
-        out.append(Acceptance(commit.strip(), gate.strip(), reason.strip()))
+        fields = line.split("\t", 2)
+        if len(fields) != 3:
+            raise ValueError(f"{path}: not commit<TAB>gate<TAB>reason: {line!r}")
+        commit, gate, reason = (f.strip() for f in fields)
+        if gate not in ACCEPTABLE_GATES and not gate.startswith("Growth sanity bound"):
+            raise ValueError(f"{path}: {gate!r} can't be accepted; only {', '.join(ACCEPTABLE_GATES)}")
+        out.append(Acceptance(commit, gate, reason))
     return out
 
 
@@ -375,7 +415,17 @@ def all_checks(
     tables: Path | None,
     published_tables: Path | None,
 ) -> list[Check]:
-    checks = database_checks(conn, published)
+    adds_edition = (
+        tables is not None
+        and published_tables is not None
+        and bool(
+            {(e.source, e.edition) for e in load_editions(tables)}
+            - {(e.source, e.edition) for e in load_editions(published_tables)}
+        )
+    )
+    checks = database_checks(
+        conn, published, NEW_EDITION.count_pct if adds_edition else TABLE_BOUND_PCT
+    )
     if tables is not None:
         checks.extend(edition_checks(tables, published_tables))
     return checks

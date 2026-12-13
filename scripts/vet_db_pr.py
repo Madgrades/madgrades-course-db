@@ -312,7 +312,7 @@ def inspect_database(
             details=tuple(null_key_violations[:10]),
         ),
         GateResult(
-            name="Non-negative growth vs latest release",
+            name="Non-negative growth vs the release before",
             passed=len(negative_growth_violations) == 0,
             summary=(
                 "no published baseline"

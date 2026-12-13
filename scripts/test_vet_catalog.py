@@ -188,10 +188,21 @@ class EditionChecksTest(unittest.TestCase):
 
     def test_fails_a_rise_in_unresolved_references_past_the_floor(self) -> None:
         guide(self.old, "2024-25.1", unresolved=40)
-        guide(self.new, "2024-25.1", unresolved=40)
+        guide(self.new, "2024-25.1", unresolved=48)
         guide(self.new, "2025-26.1", courses=102, unresolved=48, seed=1)
         (check,) = failed(vet_catalog.edition_checks(self.new, self.old)).values()
-        self.assertTrue(any("unresolved" in d for d in check.details), check.details)
+        self.assertEqual(len(check.details), 1, check.details)
+        self.assertIn("2024-25.1 vs the release before: unresolved", check.details[0])
+
+    def test_holds_a_new_edition_to_wider_bounds(self) -> None:
+        # Like 2025-26.2 to 2026-27.1: 24% more designations and 30% more unresolved references.
+        guide(self.old, "2024-25.1", unresolved=30)
+        guide(self.new, "2024-25.1", unresolved=30)
+        guide(self.new, "2025-26.1", courses=102, designations=248, unresolved=39, seed=1)
+        self.assertEqual(failed(vet_catalog.edition_checks(self.new, self.old)), {})
+        guide(self.new, "2025-26.1", courses=102, designations=270, unresolved=39, seed=1)
+        (check,) = failed(vet_catalog.edition_checks(self.new, self.old)).values()
+        self.assertTrue(any("designations" in d for d in check.details), check.details)
 
     def test_fails_an_edition_that_went_missing(self) -> None:
         guide(self.old, "2023-24.1")
@@ -217,7 +228,34 @@ class EditionChecksTest(unittest.TestCase):
         self.assertIn("known from the release before: 2023-24.1 = 2024-25.1", pairs.summary)
 
 
+class AllChecksTest(unittest.TestCase):
+    def test_widens_the_catalog_bound_when_a_release_adds_an_edition(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            old, new = root / "old", root / "new"
+            guide(old, "2024-25.1")
+            guide(new, "2024-25.1")
+            published = catalog_db(root / "published.sqlite")
+            built = catalog_db(root / "built.sqlite", designations=120)
+            self.addCleanup(published.close)
+            self.addCleanup(built.close)
+            name = "Catalog and rank tables within bounds of the release before"
+            self.assertIn(name, failed(vet_catalog.all_checks(built, published, new, old)))
+            guide(new, "2025-26.1", courses=102, seed=1)
+            self.assertEqual(failed(vet_catalog.all_checks(built, published, new, old)), {})
+
+
 class AcceptancesTest(unittest.TestCase):
+    def test_refuses_to_accept_a_soundness_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "accepted.tsv"
+            path.write_text("17e46d1\tSQLite integrity_check\tlooks fine\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "can't be accepted"):
+                vet_catalog.read_acceptances(path)
+            path.write_text("17e46d1 Every designation category kept\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "not commit<TAB>gate<TAB>reason"):
+                vet_catalog.read_acceptances(path)
+
     def test_accepts_a_gate_for_its_commit_only(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "accepted.tsv"

@@ -30,35 +30,32 @@ jobs:
     permissions:
       contents: write
     steps:
-      # The madgrades-automator app's token: a PR it opens runs dockerfiles' checks and can
-      # auto-merge, which one opened with this workflow's token would not.
-      - name: Get a token for Madgrades/dockerfiles
-        id: token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
-          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
-          owner: Madgrades
-          repositories: dockerfiles,madgrades-course-db
+      # Read-only and without credentials: the verifier's build below runs third-party build
+      # scripts, so the token that can pin production is minted only after it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Madgrades/dockerfiles
-          token: ${{ steps.token.outputs.token }}
-          path: dockerfiles
+          path: dockerfiles-main
           fetch-depth: 0
+          persist-credentials: false
       - name: Read the pins
         id: pins
-        working-directory: dockerfiles
+        working-directory: dockerfiles-main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pin() { sed -nE 's/^ *MADGRADES_COURSE_DB_RELEASE: (db-[^ ]+)$/\1/p' "compose.$1.yml"; }
-          beta=$(pin beta) production=$(pin production)
-          echo "Beta: ${beta:-none}; production: ${production:-none}"
-          if [ -z "$beta" ] || [ -z "$production" ]; then
-            echo "::error::compose.beta.yml and compose.production.yml must each pin a release."
-            exit 1
-          fi
+          pin() {
+            value=$(sed -nE 's/^ *MADGRADES_COURSE_DB_RELEASE: (db-[^ ]+)$/\1/p' "compose.$1.yml")
+            if [ -z "$value" ] || [ "$(wc -l <<<"$value")" != 1 ]; then
+              echo "::error::compose.$1.yml must pin exactly one course-db release." >&2
+              exit 1
+            fi
+            echo "$value"
+          }
+          api() { grep -oE 'ghcr\.io/madgrades/api-v2:[^ ]+' "compose.$1.yml"; }
+          beta=$(pin beta)
+          production=$(pin production)
+          echo "Beta: $beta; production: $production"
           echo "beta=$beta" >> "$GITHUB_OUTPUT"
 
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
@@ -67,20 +64,27 @@ jobs:
             gh release edit "$production" --repo "$GITHUB_REPOSITORY" --latest
           fi
 
+          due=true
           if [ "$beta" = "$production" ]; then
             echo "Production already serves $beta."
-            echo "due=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # When the beta's pin reached main: the newest commit that added it.
-          pinned_at=$(git log -1 --format=%ct -S"MADGRADES_COURSE_DB_RELEASE: $beta" -- compose.beta.yml)
-          age=$(( $(date +%s) - ${pinned_at:-$(date +%s)} ))
-          if [ "$age" -lt "$SOAK_SECONDS" ]; then
-            echo "The beta has served $beta for $((age / 60)) minutes; promoting after $((SOAK_SECONDS / 60))."
-            echo "due=false" >> "$GITHUB_OUTPUT"
+            due=false
+          elif [ "$(api beta)" != "$(api production)" ]; then
+            # The gates and the beta ran the release on the beta's api-v2; production's may not
+            # read it.
+            echo "::warning::Production pins another api-v2 image than the beta; promoting $beta once they match."
+            due=false
           else
-            echo "due=true" >> "$GITHUB_OUTPUT"
+            # When the beta's pin reached main, by main's own history, so a merge commit counts
+            # from the merge.
+            pinned_at=$(git log -1 --first-parent --diff-merges=first-parent --format=%ct \
+              -S"MADGRADES_COURSE_DB_RELEASE: $beta" -- compose.beta.yml)
+            age=$(( $(date +%s) - ${pinned_at:-$(date +%s)} ))
+            if [ "$age" -lt "$SOAK_SECONDS" ]; then
+              echo "The beta has served $beta for $((age / 60)) minutes; promoting after $((SOAK_SECONDS / 60))."
+              due=false
+            fi
           fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
 
       - name: Download the release
         if: steps.pins.outputs.due == 'true'
@@ -106,28 +110,50 @@ jobs:
         with:
           workspaces: verifier
       # The beta redirects to production without its check cookie; the verifier fails a canary
-      # that lands anywhere but the beta.
+      # that lands anywhere but the beta. The beta's served release isn't readable from outside,
+      # so this can't prove the beta switched; the hour since the pin merged stands in for that.
       - name: Check the beta against the release
         if: steps.pins.outputs.due == 'true'
         working-directory: verifier
         run: |
+          status=0
           cargo run --release --quiet -- run --sqlite-db "$RUNNER_TEMP/release/course-db.sqlite" \
             --site-url https://beta.madgrades.com --site-cookie madgrades_check=release-canary \
             --require site_canaries \
             --out-md "$RUNNER_TEMP/beta-canary.md" --out-json "$RUNNER_TEMP/beta-canary.json" \
             || status=$?
-          cat "$RUNNER_TEMP/beta-canary.md" >> "$GITHUB_STEP_SUMMARY" || true
-          exit "${status:-0}"
+          if [ -f "$RUNNER_TEMP/beta-canary.md" ]; then cat "$RUNNER_TEMP/beta-canary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.pins.outputs.due == 'true'
         with:
           name: beta-canary
           path: ${{ runner.temp }}/beta-canary.*
           if-no-files-found: ignore
+      # The madgrades-automator app's token: a PR it opens runs dockerfiles' checks and can
+      # auto-merge, which one opened with this workflow's token would not.
+      - name: Get a token for Madgrades/dockerfiles
+        id: token
+        if: steps.pins.outputs.due == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
+          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
+          owner: Madgrades
+          repositories: dockerfiles
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pins.outputs.due == 'true'
+        with:
+          repository: Madgrades/dockerfiles
+          token: ${{ steps.token.outputs.token }}
+          path: dockerfiles
       - name: Open the production pin PR with auto-merge
         if: steps.pins.outputs.due == 'true'
         working-directory: dockerfiles
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          RELEASES_TOKEN: ${{ github.token }}
           TAG: ${{ steps.pins.outputs.beta }}
         run: scripts/pin-course-db "$TAG" production

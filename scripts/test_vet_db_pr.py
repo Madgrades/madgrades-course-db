@@ -190,7 +190,7 @@ class TestDatabaseVetting(unittest.TestCase):
             pub, built = root / "published.sqlite", root / "built.sqlite"
             create_sample_db(pub)
             create_sample_db(built, courses=90)
-            gate = "Non-negative growth vs latest release"
+            gate = "Non-negative growth vs the release before"
             acceptance = vet_db_pr.vet_catalog.Acceptance("17e46d1", gate, "courses merged")
             for commit, passed in (("17e46d1abc", True), ("0000000abc", False)):
                 report = vet_db_pr.inspect_database(
@@ -258,7 +258,7 @@ class TestDatabaseVetting(unittest.TestCase):
             )
             self.assertFalse(report.all_gates_passed)
             self.assertFalse(report.auto_merge_eligible)
-            gate = {g.name: g for g in report.gates}["Non-negative growth vs latest release"]
+            gate = {g.name: g for g in report.gates}["Non-negative growth vs the release before"]
             self.assertFalse(gate.passed)
 
     def test_excessive_growth_fails_sanity_bound(self) -> None:
