@@ -1,7 +1,11 @@
 name: Release
 
 # Builds course-db.sqlite from the pinned course-data and publishes it as a release when main
-# changes. The build fails if an ID the last release published would stop working.
+# changes. The build fails if an ID the last release published would stop working, and nothing is
+# published unless the release gates pass (scripts/release-gate.sh). A release is published as
+# not the latest, with the gates' reports attached, and a PR pins it on the beta in
+# Madgrades/dockerfiles; promote.yml moves it to production and marks it the latest
+# (README.md, "Releases").
 #
 # A merge the Actions token's auto-merge makes starts no push run, so the sync workflow dispatches
 # this one after its merges, and the schedule catches any main commit still without a release.
@@ -42,7 +46,9 @@ jobs:
     needs: released
     if: always() && (github.event_name == 'push' || (needs.released.result == 'success' && needs.released.outputs.tag == ''))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,15 +73,105 @@ jobs:
             --database "$(ls "$RUNNER_TEMP"/build/course-data/*.sqlite)" \
             --archive "$RUNNER_TEMP/build/archive" --archive-commit "$(cat course-data/pdf-archive.rev)" \
             -o "$RUNNER_TEMP/build/course-db-fixture.sqlite"
+      # The gates: the database checks against the previous release, and madgrades-verifier at
+      # main against api-v2 and site-v2 booted from the images the beta pins.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Madgrades/madgrades-verifier
+          path: verifier
+          persist-credentials: false
+      - name: Install the verifier's Rust toolchain
+        working-directory: verifier
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: verifier
+      - name: Find the images the beta pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          compose=$(gh api -H "Accept: application/vnd.github.raw" \
+            repos/Madgrades/dockerfiles/contents/compose.beta.yml)
+          pin() {
+            image=$(grep -oE "ghcr\.io/madgrades/$1:sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}" <<<"$compose")
+            if [ -z "$image" ] || [ "$(wc -l <<<"$image")" != 1 ]; then
+              echo "::error::No single $1 pin in compose.beta.yml." >&2
+              exit 1
+            fi
+            echo "$image"
+          }
+          api=$(pin api-v2)
+          site=$(pin site-v2)
+          echo "API_IMAGE=$api" >> "$GITHUB_ENV"
+          echo "SITE_IMAGE=$site" >> "$GITHUB_ENV"
+      - name: Run the release gates
+        id: gate
+        run: |
+          status=0
+          scripts/release-gate.sh "$RUNNER_TEMP/build" verifier "$API_IMAGE" "$SITE_IMAGE" || status=$?
+          for report in vet-scorecard.md verify-report.md; do
+            if [ -f "$RUNNER_TEMP/build/gate/$report" ]; then
+              cat "$RUNNER_TEMP/build/gate/$report" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ "$status" != 0 ]; then
+            echo "::error::A release gate failed, so nothing is published. The reports are in the job summary and the release-gate artifact."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-gate
+          path: |
+            ${{ runner.temp }}/build/gate/*.md
+            ${{ runner.temp }}/build/gate/*.json
+          if-no-files-found: ignore
       - name: Publish a release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$RELEASE_TAG"
+          gate="$RUNNER_TEMP/build/gate"
           gzip -9 "$RUNNER_TEMP/build/course-db.sqlite"
           gzip -9n "$RUNNER_TEMP/build/course-db-fixture.sqlite"
           gzip -9n "$RUNNER_TEMP/build/course-history.sqlite"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$tag" --notes-file "$RUNNER_TEMP/build/report.txt" --latest \
+            --title "$tag" --notes-file "$RUNNER_TEMP/build/report.txt" --latest=false \
             "$RUNNER_TEMP/build/course-db.sqlite.gz" "$RUNNER_TEMP/build/course-db-fixture.sqlite.gz" \
-            "$RUNNER_TEMP/build/course-history.sqlite.gz" "$RUNNER_TEMP/build/catalog-unmatched.csv"
+            "$RUNNER_TEMP/build/course-history.sqlite.gz" "$RUNNER_TEMP/build/catalog-unmatched.csv" \
+            "$gate/vet-scorecard.md" "$gate/vet-summary.json" \
+            "$gate/verify-report.md" "$gate/verify-report.json"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # The madgrades-automator app's token: a PR it opens runs dockerfiles' checks and can auto-merge,
+  # which one opened with this workflow's token would not.
+  pin-beta:
+    name: Pin the release on the beta
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    concurrency:
+      group: pin-course-db-beta
+      cancel-in-progress: false
+    steps:
+      - name: Get a token for Madgrades/dockerfiles
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
+          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
+          owner: Madgrades
+          repositories: dockerfiles,madgrades-course-db
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Madgrades/dockerfiles
+          token: ${{ steps.token.outputs.token }}
+          path: dockerfiles
+      - name: Open the pin PR with auto-merge
+        working-directory: dockerfiles
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: scripts/pin-course-db "$TAG" beta

@@ -1,0 +1,133 @@
+name: Promote
+
+# Moves the release the beta serves to production (README.md, "Releases"). Every hour, once the
+# beta's course-db pin in Madgrades/dockerfiles has been on its main for an hour, it runs
+# madgrades-verifier's live canaries against the beta with that release, and if they pass runs
+# dockerfiles' scripts/pin-course-db for production: a PR that merges itself. It also marks the
+# release production pins as GitHub's latest, so tools that read the latest release get the data
+# students see.
+on:
+  schedule:
+    - cron: "37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+env:
+  # How long the beta serves a release before it can reach production: time for the deployer to
+  # roll api-v2 and for anyone looking at the beta to notice.
+  SOAK_SECONDS: "3600"
+
+jobs:
+  promote:
+    name: Promote the beta's release to production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      # The madgrades-automator app's token: a PR it opens runs dockerfiles' checks and can
+      # auto-merge, which one opened with this workflow's token would not.
+      - name: Get a token for Madgrades/dockerfiles
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
+          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
+          owner: Madgrades
+          repositories: dockerfiles,madgrades-course-db
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Madgrades/dockerfiles
+          token: ${{ steps.token.outputs.token }}
+          path: dockerfiles
+          fetch-depth: 0
+      - name: Read the pins
+        id: pins
+        working-directory: dockerfiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pin() { sed -nE 's/^ *MADGRADES_COURSE_DB_RELEASE: (db-[^ ]+)$/\1/p' "compose.$1.yml"; }
+          beta=$(pin beta) production=$(pin production)
+          echo "Beta: ${beta:-none}; production: ${production:-none}"
+          if [ -z "$beta" ] || [ -z "$production" ]; then
+            echo "::error::compose.beta.yml and compose.production.yml must each pin a release."
+            exit 1
+          fi
+          echo "beta=$beta" >> "$GITHUB_OUTPUT"
+
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ "$latest" != "$production" ]; then
+            echo "Marking $production, which production serves, as the latest release."
+            gh release edit "$production" --repo "$GITHUB_REPOSITORY" --latest
+          fi
+
+          if [ "$beta" = "$production" ]; then
+            echo "Production already serves $beta."
+            echo "due=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # When the beta's pin reached main: the newest commit that added it.
+          pinned_at=$(git log -1 --format=%ct -S"MADGRADES_COURSE_DB_RELEASE: $beta" -- compose.beta.yml)
+          age=$(( $(date +%s) - ${pinned_at:-$(date +%s)} ))
+          if [ "$age" -lt "$SOAK_SECONDS" ]; then
+            echo "The beta has served $beta for $((age / 60)) minutes; promoting after $((SOAK_SECONDS / 60))."
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the release
+        if: steps.pins.outputs.due == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pins.outputs.beta }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern course-db.sqlite.gz \
+            --dir "$RUNNER_TEMP/release"
+          gunzip "$RUNNER_TEMP/release/course-db.sqlite.gz"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.pins.outputs.due == 'true'
+        with:
+          repository: Madgrades/madgrades-verifier
+          path: verifier
+          persist-credentials: false
+      - name: Install the verifier's Rust toolchain
+        if: steps.pins.outputs.due == 'true'
+        working-directory: verifier
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.pins.outputs.due == 'true'
+        with:
+          workspaces: verifier
+      # The beta redirects to production without its check cookie; the verifier fails a canary
+      # that lands anywhere but the beta.
+      - name: Check the beta against the release
+        if: steps.pins.outputs.due == 'true'
+        working-directory: verifier
+        run: |
+          cargo run --release --quiet -- run --sqlite-db "$RUNNER_TEMP/release/course-db.sqlite" \
+            --site-url https://beta.madgrades.com --site-cookie madgrades_check=release-canary \
+            --require site_canaries \
+            --out-md "$RUNNER_TEMP/beta-canary.md" --out-json "$RUNNER_TEMP/beta-canary.json" \
+            || status=$?
+          cat "$RUNNER_TEMP/beta-canary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "${status:-0}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.pins.outputs.due == 'true'
+        with:
+          name: beta-canary
+          path: ${{ runner.temp }}/beta-canary.*
+          if-no-files-found: ignore
+      - name: Open the production pin PR with auto-merge
+        if: steps.pins.outputs.due == 'true'
+        working-directory: dockerfiles
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ steps.pins.outputs.beta }}
+        run: scripts/pin-course-db "$TAG" production

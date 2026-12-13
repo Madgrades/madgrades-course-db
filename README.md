@@ -8,9 +8,25 @@ New course data reaches the Madgrades API with no one acting, and stops at a pul
 
 1. [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data) merges new registrar reports on its own (its README describes how).
 2. Every two hours, [`sync-course-data.yml`](.github/workflows/sync-course-data.yml) checks its `main`. When it has moved, the workflow bumps the `course-data` submodule, builds the database, gives new courses and instructors their codes, and opens a pull request from `sync/course-data`. A build that would break an ID the last release published fails here, and no pull request opens.
-3. CI and [`vet-submodule-pr.yml`](.github/workflows/vet-submodule-pr.yml) run on it. The vet job checks that only the submodule changed and the code ledgers only gained rows, and compares the database's row counts with the last release. When everything passes, it enables auto-merge, and `main`'s branch rules make GitHub wait for every check.
-4. After the merge, the sync workflow starts [`release.yml`](.github/workflows/release.yml), which builds the database again and publishes it as a release. A schedule also releases any `main` commit still without one.
-5. The API checks for a new release every hour and swaps it in.
+3. CI and [`vet-submodule-pr.yml`](.github/workflows/vet-submodule-pr.yml) run on it. The vet job checks that only the submodule changed and the code ledgers only gained rows, and compares the database with the last release (see [Release gates](#release-gates)). When everything passes, it enables auto-merge, and `main`'s branch rules make GitHub wait for every check.
+4. After the merge, the sync workflow starts [`release.yml`](.github/workflows/release.yml), which builds the database again and runs the release gates. If any fails, nothing is published. Otherwise it publishes a release, marked as not the latest, with the gates' reports attached. A schedule also releases any `main` commit still without one.
+5. The release workflow opens a pull request in [Madgrades/dockerfiles](https://github.com/Madgrades/dockerfiles) moving the beta's pin (`MADGRADES_COURSE_DB_RELEASE` in `compose.beta.yml`) to the release, which merges itself. The beta's API downloads the release and swaps it in.
+6. Every hour, [`promote.yml`](.github/workflows/promote.yml) checks the beta. Once the beta's pin has been on dockerfiles' `main` for an hour, it runs the verifier's canaries against the beta with that release. If they pass, it opens the same kind of pull request for production. Once production pins a release, it is marked the latest, so `gh release download` with no tag gets the data students see.
+
+Rolling back is reverting the pin's pull request in dockerfiles. Each API keeps the release it served before, so it switches back without a download.
+
+## Release gates
+
+[`scripts/release-gate.sh`](scripts/release-gate.sh) runs before a release is published. Every gate must pass:
+
+- **The database checks** ([`scripts/vet_db_pr.py`](scripts/vet_db_pr.py)), against the newest release and the course-data tables it was built from. Core tables must not shrink or grow past their bound. The catalog and enrollment-rank tables must stay within ±5% of the release before. The share of requisites read in full must not drop more than 1 point, and no designation category may disappear. Each catalog edition is compared with the same edition in the release before; a new one is compared with the edition before it. In each, counts stay within ±5%, the share of requisites read in full drops at most 1 point, and course references that match no course rise at most 15%. An edition must not go missing, and no two editions may have identical counts, which usually means one PDF was read twice.
+- **[madgrades-verifier](https://github.com/Madgrades/madgrades-verifier)** at `main`: its CSV gates, a census of every grade row and rollup against course-data's CSVs, and live canaries against api-v2 and site-v2 booted in Docker, from the images the beta pins, serving the new database. Its PDF checks are skipped, which its report says, and a skipped check never counts as a pass.
+
+The verifier's Markdown and JSON reports and the vet scorecard are attached to each release, and to the run as the `release-gate` artifact when a gate fails.
+
+When a change a gate flags is right, such as a catalog that really dropped a designation, accept it for that course-data commit in [`config/accepted-data-changes.tsv`](config/accepted-data-changes.tsv): the commit, the gate's name as the scorecard shows it, and why, separated by tabs. The acceptance lapses once course-data moves on. Merging it to `main` starts a new release.
+
+From a merge to the beta takes about 20 to 25 minutes: the build (about 10), the gates (about 5 to 10, mostly building the verifier on a cold cache), the pin's pull request (about 1), then the deployer's next pull and the download. Production follows an hour to two later.
 
 The pull requests are opened with the Actions token, which starts no workflows by itself, so the sync workflow dispatches each check and they report back to the pull request as commit statuses.
 

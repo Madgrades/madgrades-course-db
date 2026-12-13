@@ -44,9 +44,12 @@ for path in $(gh api "repos/Madgrades/madgrades-pdf-archive/git/trees/$archive_c
   archive_file "$path"
 done
 
+# The newest release, not GitHub's latest: releases are published as not the latest until they
+# reach production, and each is checked against the one before it.
 published=()
-if gh release download --repo Madgrades/madgrades-course-db --pattern course-db.sqlite.gz \
-  --dir "$out/published" 2>/dev/null; then
+previous=$(gh api "repos/Madgrades/madgrades-course-db/releases?per_page=1" --jq '.[0].tag_name // ""' 2>/dev/null || true)
+if [[ -n $previous ]] && gh release download "$previous" --repo Madgrades/madgrades-course-db \
+  --pattern course-db.sqlite.gz --dir "$out/published" 2>/dev/null; then
   gunzip "$out/published/course-db.sqlite.gz"
   published=(--published "$out/published/course-db.sqlite")
 else
