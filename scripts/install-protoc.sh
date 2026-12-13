@@ -9,7 +9,8 @@ set -euo pipefail
 
 version=37.0
 sha256=afa8f4004b4c8f446c03359258f6819d57bf061e6a92d5d52b42949a28c6ba88
-dir=${1:?usage: install-protoc.sh DIR}
+# Absolute, because Cargo runs build scripts from the package's directory.
+dir=$(realpath -m "${1:?usage: install-protoc.sh DIR}")
 
 zip="$dir/protoc.zip"
 mkdir -p "$dir"

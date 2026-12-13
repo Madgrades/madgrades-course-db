@@ -167,7 +167,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # Runs no code but gh, coreutils and sed: it holds the token that can publish.
+  # Runs no code but gh, coreutils, grep and sed: it holds the token that can publish.
   publish:
     name: Publish the release
     needs: gate
