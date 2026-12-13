@@ -140,7 +140,7 @@ class EnrollmentRanksTest {
     assertThat(ranked).isEmpty()
     assertThat(report)
       .contains(
-        "0 of 1 ranked courses matched; unmatched: CHEM 990 (ay:2025-26) [course has other listings]"
+        "0 of 1 ranked courses matched; unmatched: CHEM 990 (ay:2025-26) [course has offerings without them]"
       )
   }
 
@@ -160,18 +160,14 @@ class EnrollmentRanksTest {
   }
 
   @Test
-  fun `doesn't rank a cross-listed course by one of its subjects`() {
+  fun `ranks a cross-listed course by one of its subjects, as lists before 2019-20 print it`() {
     input
-      .subjects("266,COMP SCI,Computer Sciences,", "600,E C E,Electrical and Computer Engr,")
-      .offerings(
-        "1262,266,252,1,Intro Computer Engr,266-252,",
-        "1262,600,252,1,Intro Computer Engr,266-252,",
-      )
+      .subjects("150,BIOLOGY,Biology,", "970,ZOOLOGY,Zoology,")
+      .offerings("1112,150,101,1,Animal Biology,150-101,", "1112,970,101,1,Animal Biology,150-101,")
 
-    val (ranked, report) = rank("term:1262,fall,40,,COMP SCI,252,Intro Computer Engr,900")
+    val (ranked, _) = rank("term:1112,fall,3,970,Zoology,101,Animal Biology,1200")
 
-    assertThat(ranked).isEmpty()
-    assertThat(report).contains("unmatched: COMP SCI 252 (term:1262) [course has other listings]")
+    assertThat(ranked).containsExactly(listOf("101", "term:1112", "3"))
   }
 
   @Test

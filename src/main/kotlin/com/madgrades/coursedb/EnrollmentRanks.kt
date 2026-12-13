@@ -21,9 +21,9 @@ object EnrollmentRanks {
    * Writes `current_enrollment_rank` and its history for [archive]'s editions from [tables],
    * matching each row to one of [courses] by its subject code when DAPIR prints one, else by
    * abbreviation through [matcher]'s rules, and its number, taught in the row's term or, for a
-   * year, in one of its terms. A course matches only when its listings with that number in those
-   * terms are the row's, so a row for one subject's listing doesn't rank a course that merges other
-   * subjects' listings, such as 990 Research. Returns the report's lines.
+   * year, in one of its terms. A course matches only when every one of its offerings of that number
+   * in those terms has all the row's subjects, so a row for one subject's listing doesn't rank a
+   * course that merges other subjects' listings, such as 990 Research. Returns the report's lines.
    */
   fun write(
     db: Connection,
@@ -84,24 +84,22 @@ object EnrollmentRanks {
                 .flatMap { it }
                 .flatMap { s -> terms.mapNotNull { taught[Listing(s, number) to it] } }
                 .distinct()
-          // DAPIR joins a cross-listing's subjects in one row, so a course whose listings in the
-          // row's terms are more or fewer than the row's is another course, or merges listings
-          // DAPIR counts apart.
+          // A course matches only when each of its offerings of the number in the row's terms has
+          // all the row's subjects: a course that once was a cross-listing stays one course, as 990
+          // Research holds CHEM 990 and GENETICS 990 taught apart, and one listing's rank isn't the
+          // rest's. Lists before 2019-20 print a cross-listing under one of its subjects, so the
+          // offering may have more.
           val matches = candidates.filter { c ->
-            val listed =
-              c.offerings
-                .filter { it.termCode in terms && it.courseNumber == number }
-                .flatMap { it.subjectCodes }
-                .toSet()
-            subjects.all { it.any(listed::contains) } &&
-              listed.all { code -> subjects.any { code in it } }
+            c.offerings
+              .filter { it.termCode in terms && it.courseNumber == number }
+              .all { o -> subjects.all { s -> s.any(o.subjectCodes::contains) } }
           }
           val id = matches.singleOrNull()?.id
           if (id == null || !seen.add(id to period)) {
             val reason =
               when {
                 candidates.isEmpty() -> ""
-                matches.isEmpty() -> " [course has other listings]"
+                matches.isEmpty() -> " [course has offerings without them]"
                 matches.size > 1 -> " [several courses]"
                 else -> " [ranked twice]"
               }
