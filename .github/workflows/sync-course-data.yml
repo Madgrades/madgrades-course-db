@@ -1,9 +1,12 @@
 name: Sync course data
 
-# Every two hours: check whether Madgrades/madgrades-course-data main has moved past the pinned
-# submodule commit. When it has, bump the submodule, assign any new short codes, and open a pull
-# request. The Vet submodule PR workflow enables auto-merge on it, and the follow job starts the
-# release once GitHub merges it.
+# Checks whether Madgrades/madgrades-course-data main has moved past the pinned submodule commit.
+# When it has, it bumps the submodule, assigns any new short codes, and opens a pull request. The
+# Vet submodule PR workflow enables auto-merge on it, and the follow job starts the release once
+# GitHub merges it.
+#
+# course-data's notify-course-db workflow starts this whenever course-data's main moves. The two-hourly
+# schedule is only a backstop, since GitHub fires it about once in 15 hours.
 #
 # The pull request is opened with the Actions token, so GitHub starts no workflows for it or for
 # its merge. Only workflow_dispatch works with that token, so this workflow dispatches the checks
@@ -18,8 +21,10 @@ on:
 
 permissions: {}
 
+# One group for the scheduled and dispatched runs, so they never sync at the same time; the
+# pull_request check of this file runs on its own.
 concurrency:
-  group: sync-course-data-${{ github.event_name }}
+  group: sync-course-data-${{ github.event_name == 'pull_request' && 'pr' || 'sync' }}
   cancel-in-progress: false
 
 jobs:
