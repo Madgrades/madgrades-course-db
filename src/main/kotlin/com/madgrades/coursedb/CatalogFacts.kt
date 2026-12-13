@@ -56,11 +56,11 @@ data class CatalogEdition(
 }
 
 /**
- * The Guide catalog's facts: each course's description and learning outcomes, its requisites and
- * its designations, at the academic year of the edition that printed them (docs/DATA-HISTORY.md in
- * madgrades.com). The catalog is a latest-policy source, so the current tables hold the newest
- * year's latest edition, and every other version goes to the `_history` tables, which the release
- * keeps out of the served file.
+ * The Guide catalog's facts: each course's description and learning outcomes, its credits, its
+ * requisites and its designations, at the academic year of the edition that printed them
+ * (docs/DATA-HISTORY.md in madgrades.com). The catalog is a latest-policy source, so the current
+ * tables hold the newest year's latest edition, and every other version goes to the `_history`
+ * tables, which the release keeps out of the served file.
  */
 object CatalogFacts {
   const val SOURCE = "guide-catalog"
@@ -177,7 +177,7 @@ object CatalogFacts {
       val uncounted = disagreeingCourses(edition, matcher) { it.credits }
       // The newest edition's requisites are the current ones, so its edges are too.
       if (edition === editions.last()) {
-        // Only courses an entry was kept for had designations to leave out.
+        // Only courses an entry was kept for had designations or credits to leave out.
         val kept = matches.values.mapNotNull { it.courseId }.toSet()
         disagreeing = unlabelled.filterKeys { it in kept }.values.sorted()
         disagreeingCredits = uncounted.filterKeys { it in kept }.values.sorted()

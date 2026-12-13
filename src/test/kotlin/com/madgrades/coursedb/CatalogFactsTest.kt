@@ -462,6 +462,9 @@ class CatalogFactsTest {
 
     assertThat(query(output, "SELECT count(*) FROM current_course_designation"))
       .containsExactly(listOf("0"))
+    // Designations disagreeing leaves the credits, which agree, alone.
+    assertThat(query(output, "SELECT credits_min, credits_max FROM current_course_credits"))
+      .containsExactly(listOf("3", "3"))
     // The line from the year the entries agreed stays in the history.
     assertThat(query(history, "SELECT value, recorded_seq FROM course_designation_history"))
       .containsExactly(listOf("Natural Science", "1"))
