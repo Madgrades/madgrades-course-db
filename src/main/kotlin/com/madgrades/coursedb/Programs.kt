@@ -111,10 +111,16 @@ object Programs {
       .replace(Regex("[^a-z0-9]+"), "-")
       .trim('-')
 
-  /** One edition's programs by key, from [tables], or null when the edition printed none. */
+  /**
+   * One edition's programs by key, from [tables], or null when the edition printed none. A course
+   * row [flag] gives a reason for names no course: its codes and title become its title, as the
+   * catalog prints them, and [flagged] gets the text and the reason.
+   */
   fun read(
     tables: Path,
     edition: Edition,
+    flag: (List<String>, String?) -> String? = { _, _ -> null },
+    flagged: MutableMap<String, String> = HashMap(),
   ): Map<String, Pair<ProgramFacts, ProgramPlaces>>? {
     val name = CatalogFacts.fileName(edition)
     fun table(table: String): List<Map<String, String>>? {
@@ -194,12 +200,16 @@ object Programs {
             )
           },
           programItems.map {
+            val codes = courses(it.getValue("courses"))
+            val title = it.getValue("title").ifEmpty { null }
+            val text = "${codes.joinToString(" & ")} ${title.orEmpty()}".trim()
+            val plain = flag(codes, title)?.also { reason -> flagged[text] = reason } != null
             listOf(
               it.getValue("group").toInt(),
               it.getValue("item").toInt(),
               it.getValue("alternative").toInt(),
-              jsonArray(it.getValue("courses").split(" & ").filter(String::isNotEmpty)),
-              it.getValue("title").ifEmpty { null },
+              jsonArray(if (plain) emptyList() else codes),
+              if (plain) text else title,
               it.getValue("credits_min").toIntOrNull(),
               it.getValue("credits_max").toIntOrNull(),
             )
@@ -231,9 +241,17 @@ object Programs {
 
   /**
    * Writes the current and `_history` tables of [archive]'s programs from [tables], or empty ones
-   * without [tables], so every build has the same schema. Returns the report's lines.
+   * without [tables], so every build has the same schema. A course row [check] flags is served as
+   * the catalog's text, and the build fails when more than [limit] current rows are. Returns the
+   * report's lines.
    */
-  fun write(db: Connection, tables: Path?, archive: Archive): String {
+  fun write(
+    db: Connection,
+    tables: Path?,
+    archive: Archive,
+    check: ProgramItemCheck = ProgramItemCheck(emptySet(), emptyMap()),
+    limit: Int = ProgramItemCheck.MAX_FLAGGED,
+  ): String {
     for ((name, columns, key) in TABLES) {
       val all = "$KEYS, $columns, $PROVENANCE"
       db.execute(
@@ -248,8 +266,9 @@ object Programs {
     if (tables == null) return ""
     val report = StringBuilder()
     val editions = mutableListOf<EditionFacts<String, ProgramFacts, ProgramPlaces>>()
+    val flagged = HashMap<String, String>()
     for (edition in archive.chains(SOURCE).values.flatten()) {
-      val programs = read(tables, edition)
+      val programs = read(tables, edition, check::flag, flagged)
       if (programs == null) {
         report.append("${edition.editionId}: no programs\n")
         continue
@@ -289,8 +308,52 @@ object Programs {
         db.batch("INSERT INTO $table VALUES ($marks)", list) { it }
       }
     }
-    return report.toString()
+    return report.toString() + checkFlagged(db, flagged, limit)
   }
+
+  /**
+   * Lists the current course rows served as the catalog's text, with why, and fails when there are
+   * more than [limit].
+   */
+  private fun checkFlagged(db: Connection, reasons: Map<String, String>, limit: Int): String {
+    val rows = mutableListOf<String>()
+    var total = 0
+    db.query(
+      "SELECT program_key, group_number, item_number, alternative, courses, title " +
+        "FROM current_program_requirement_item " +
+        "ORDER BY program_key, group_number, item_number, alternative"
+    ) {
+      total++
+      if (it.getString(5) != "[]") return@query
+      val text = it.getString(6)
+      rows +=
+        "  ${it.getString(1)} group ${it.getInt(2)} item ${it.getInt(3)}.${it.getInt(4)}: " +
+          "$text (${reasons[text]})\n"
+    }
+    if (total == 0) return ""
+    val report =
+      "Program course rows naming no real course, served as text: ${rows.size} of $total " +
+        "(limit $limit)\n" +
+        rows.joinToString("")
+    check(rows.size <= limit) {
+      "${rows.size} program course rows name no real course or have a title starting with a " +
+        "digit or punctuation, more than the limit of $limit (ProgramItemCheck.MAX_FLAGGED):\n" +
+        report
+    }
+    return report
+  }
+
+  /**
+   * A row's codes, which course-data joins with " & ". A subject can hold that joiner itself, as `M
+   * M & I/MICROBIO 528` does, so a piece that doesn't end in its number runs on into the next.
+   */
+  internal fun courses(cell: String): List<String> =
+    cell.split(" & ").fold(mutableListOf()) { codes, piece ->
+      val last = codes.lastOrNull()
+      if (last != null && !last.last().isDigit()) codes[codes.size - 1] = "$last & $piece"
+      else if (piece.isNotEmpty()) codes += piece
+      codes
+    }
 
   private fun jsonArray(values: List<String>) =
     values.joinToString(",", "[", "]") {

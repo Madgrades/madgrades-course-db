@@ -120,6 +120,24 @@ class ArchiveTest {
         )
         .joinToString("\t")
 
+    /**
+     * Writes a catalog [folder]'s `files.tsv` under [archive], listing its courses and
+     * undergraduate PDFs as release assets fetched from the Guide's dated file names.
+     */
+    fun writeGuideFiles(archive: Path, folder: String) {
+      val name = folder.removePrefix("catalog/").trimEnd('/')
+      Files.createDirectories(archive.resolve(folder))
+      Files.writeString(
+        archive.resolve(folder).resolve("files.tsv"),
+        listOf("courses", "undergrad")
+          .map { kind ->
+            val sha = Integer.toHexString("$name-$kind".hashCode()).padStart(8, '0').repeat(8)
+            "$kind.pdf\t1\t$sha\tt\thttps://guide.wisc.edu/pdf/$name-$kind.pdf\t$sha.pdf"
+          }
+          .joinToString("\n", "name\tbytes\tsha256\ttext_sha256\turl\tasset\n", "\n"),
+      )
+    }
+
     /** An archive with three editions on the 2017-18 and 2018-19 chains, and a June build. */
     fun writeArchive(dir: Path): Archive {
       val archive = dir.resolve("archive")

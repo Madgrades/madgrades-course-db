@@ -77,6 +77,32 @@ object Editions {
     }
   }
 
+  /**
+   * Checks that every Guide PDF a fact cites has its archived copy, a release asset [archive]
+   * lists, for the API and the site to link. The Guide's own
+   * `https://guide.wisc.edu/pdf/courses.pdf` and `undergrad.pdf` are gone, so a link made from the
+   * edition's folder URL and the file's name is a 404. Returns the report's line.
+   */
+  fun checkGuideFiles(db: Connection, archive: Archive): String {
+    val assets = archive.assets.mapValues { Archive.ASSETS_URL + it.value }
+    val wrong = mutableListOf<String>()
+    var cited = 0
+    db.query(
+      "SELECT f.path, f.asset_url FROM source_file AS f " +
+        "INNER JOIN source_edition AS e USING (seq) " +
+        "WHERE e.source_id = '${CatalogFacts.SOURCE}' AND f.path LIKE '%.pdf' ORDER BY f.path"
+    ) {
+      cited++
+      val path = it.getString(1)
+      val asset = it.getString(2)
+      if (asset == null || asset != assets[path]) wrong += "$path: no archived copy ($asset)"
+    }
+    check(wrong.isEmpty()) {
+      "Guide PDFs cited without an archived copy:\n${wrong.joinToString("\n")}"
+    }
+    return if (cited == 0) "" else "Guide PDFs cited, each with its archived copy: $cited\n"
+  }
+
   /** The `source_file` row for [path] in [edition], added the first time a fact cites it. */
   fun fileId(db: Connection, edition: Edition, path: String): Long {
     db
