@@ -28,6 +28,40 @@ jobs:
       # verify compiles with warnings as errors, checks formatting and runs the tests.
       - run: ./mvnw -B verify
 
+  # The release gate and the promote workflow build madgrades-verifier at config/verifier.rev.
+  # Building it here catches a verifier that won't build before a release fails on it, and fills
+  # the build cache those jobs share.
+  verifier:
+    name: Build the release gate's verifier
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "VERIFIER_REV=$(cat config/verifier.rev)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Madgrades/madgrades-verifier
+          ref: ${{ env.VERIFIER_REV }}
+          path: verifier
+          persist-credentials: false
+      - name: Install protoc for the verifier's build
+        run: scripts/install-protoc.sh "$RUNNER_TEMP/protoc"
+      - name: Install the verifier's Rust toolchain
+        working-directory: verifier
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: verifier
+          shared-key: verifier
+      # What the gate's `cargo xtask verify` builds: xtask, then the verifier in release mode.
+      - name: Build the verifier
+        working-directory: verifier
+        run: |
+          cargo build --release --locked
+          cargo build --package xtask --locked
+
   # On main, the release workflow builds and checks the database instead.
   database:
     name: Build the database
