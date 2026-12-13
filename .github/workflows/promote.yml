@@ -188,14 +188,44 @@ jobs:
           gh workflow run promote.yml --repo "$GITHUB_REPOSITORY" --ref main -f tries="$tries"
 
   # Marks the release production pins as GitHub's latest: forward to a newer release, and back to
-  # an older one only when production's pin went back to it.
+  # an older one only when production's pin went back to it. Runs after the pin, so a run that
+  # pins production marks that release rather than the one before; the next run may not come for
+  # hours. A cancelled run leaves it to the next.
   latest:
     name: Mark production's release the latest
+    needs: [check, pin]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - name: Wait for the production pin to merge
+        if: needs.pin.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          for _ in $(seq 30); do
+            # A failed read just waits for the next try.
+            compose=$(gh api -H "Accept: application/vnd.github.raw" \
+              repos/Madgrades/dockerfiles/contents/compose.production.yml) || compose=""
+            if grep -qE "^ *MADGRADES_COURSE_DB_RELEASE: $TAG\$" <<<"$compose"; then
+              echo "Production pins $TAG on dockerfiles' main."
+              exit 0
+            fi
+            # pin-course-db succeeds without opening a PR when there is nothing to pin, such as
+            # a PR a person closed; with no open pin PR there is nothing to wait for. The next
+            # step reads main again, which covers a merge between the two reads.
+            open=$(gh pr list --repo Madgrades/dockerfiles --author app/madgrades-automator \
+              --head "auto-pin-course-db-production-$TAG" --state open --json number --jq length) || open=1
+            if [ "$open" = 0 ]; then
+              echo "No open pin PR for $TAG; marking what production pins."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "Production's pin of $TAG hasn't merged; going on with the pin on main."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
