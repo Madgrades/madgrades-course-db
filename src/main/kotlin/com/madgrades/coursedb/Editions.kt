@@ -77,6 +77,33 @@ object Editions {
     }
   }
 
+  /**
+   * Checks that every Guide PDF a fact cites has its archived copy as a release asset, which its
+   * edition folder's `files.tsv` lists, for the API and the site to link. Guide PDFs are too big
+   * for git, so a NULL `asset_url`, fine for a file in git, means `files.tsv` was missing or left
+   * the file out. The Guide's own `https://guide.wisc.edu/pdf/courses.pdf` and `undergrad.pdf` are
+   * gone, so a link made from the edition's folder URL and the file's name is a 404. Returns the
+   * report's line.
+   */
+  fun checkGuideFiles(db: Connection): String {
+    val wrong = mutableListOf<String>()
+    var cited = 0
+    db.query(
+      "SELECT f.path, f.asset_url FROM source_file AS f " +
+        "INNER JOIN source_edition AS e USING (seq) " +
+        "WHERE e.source_id = '${CatalogFacts.SOURCE}' AND f.path LIKE '%.pdf' ORDER BY f.path"
+    ) {
+      cited++
+      val path = it.getString(1)
+      val asset = it.getString(2)
+      if (asset == null) wrong += "$path: no archived copy; is its folder's files.tsv there?"
+    }
+    check(wrong.isEmpty()) {
+      "Guide PDFs cited without an archived copy:\n${wrong.joinToString("\n")}"
+    }
+    return if (cited == 0) "" else "Guide PDFs cited, each with its archived copy: $cited\n"
+  }
+
   /** The `source_file` row for [path] in [edition], added the first time a fact cites it. */
   fun fileId(db: Connection, edition: Edition, path: String): Long {
     db

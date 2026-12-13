@@ -126,6 +126,10 @@ class CatalogFactsTest {
         row(3, "ay:2025-26", 1, "catalog/2025-26-fall/", ""),
       ),
     )
+    for (folder in
+      listOf("catalog/2024-25-fall/", "catalog/2024-25-spring/", "catalog/2025-26-fall/")) {
+      ArchiveTest.writeGuideFiles(dir.resolve("archive"), folder)
+    }
     return Archive.read(dir.resolve("archive"), "c0ffee")
   }
 

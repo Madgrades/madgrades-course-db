@@ -99,8 +99,9 @@ class BuildOptions {
     names = ["--archive"],
     description =
       [
-        "A copy of madgrades-pdf-archive's sources.textproto and manifest/ at the commit " +
-          "course-data's pdf-archive.rev pins. Without it the provenance tables are empty."
+        "A copy of madgrades-pdf-archive's sources.textproto, manifest/ and each catalog " +
+          "folder's files.tsv at the commit course-data's pdf-archive.rev pins. Without it the " +
+          "provenance tables are empty."
       ],
   )
   var archive: Path? = null

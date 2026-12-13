@@ -111,10 +111,19 @@ object Programs {
       .replace(Regex("[^a-z0-9]+"), "-")
       .trim('-')
 
-  /** One edition's programs by key, from [tables], or null when the edition printed none. */
+  /**
+   * One edition's programs by key, from [tables], or null when the edition printed none. A course
+   * row whose codes [check] finds no real course for is served as text, its codes and title as read
+   * joined, with no courses, and [flagged] gets the text and the reason. A row with real codes and
+   * a title [check] finds wrong keeps its courses and loses the title, and [untitled] gets its
+   * codes and the reason.
+   */
   fun read(
     tables: Path,
     edition: Edition,
+    check: ProgramItemCheck? = null,
+    flagged: MutableMap<String, String> = HashMap(),
+    untitled: MutableMap<String, String> = HashMap(),
   ): Map<String, Pair<ProgramFacts, ProgramPlaces>>? {
     val name = CatalogFacts.fileName(edition)
     fun table(table: String): List<Map<String, String>>? {
@@ -194,12 +203,26 @@ object Programs {
             )
           },
           programItems.map {
+            val codes = courses(it.getValue("courses"))
+            val title = it.getValue("title").ifEmpty { null }
+            val joined = codes.joinToString(" & ")
+            val text = "$joined ${title.orEmpty()}".trim()
+            val plain = check?.codes(codes)?.also { reason -> flagged[text] = reason } != null
+            // By the row's place, as the current table has it; a later edition's row there
+            // replaces an earlier one's.
+            val place =
+              "$key group ${it.getValue("group")} item ${it.getValue("item")}." +
+                it.getValue("alternative")
+            val why = if (plain) null else check?.title(codes, title)
+            if (why != null) untitled[place] = "$joined, \"$title\": $why"
+            else untitled.remove(place)
+            val dropTitle = why != null
             listOf(
               it.getValue("group").toInt(),
               it.getValue("item").toInt(),
               it.getValue("alternative").toInt(),
-              jsonArray(it.getValue("courses").split(" & ").filter(String::isNotEmpty)),
-              it.getValue("title").ifEmpty { null },
+              jsonArray(if (plain) emptyList() else codes),
+              if (plain) text else if (dropTitle) null else title,
               it.getValue("credits_min").toIntOrNull(),
               it.getValue("credits_max").toIntOrNull(),
             )
@@ -231,9 +254,17 @@ object Programs {
 
   /**
    * Writes the current and `_history` tables of [archive]'s programs from [tables], or empty ones
-   * without [tables], so every build has the same schema. Returns the report's lines.
+   * without [tables], so every build has the same schema. A course row whose codes [check] finds no
+   * real course for is served as text, and the build fails when more than [maxPercent] of the
+   * current rows are; see [read]. Returns the report's lines.
    */
-  fun write(db: Connection, tables: Path?, archive: Archive): String {
+  fun write(
+    db: Connection,
+    tables: Path?,
+    archive: Archive,
+    check: ProgramItemCheck,
+    maxPercent: Double = ProgramItemCheck.MAX_FLAGGED_PERCENT,
+  ): String {
     for ((name, columns, key) in TABLES) {
       val all = "$KEYS, $columns, $PROVENANCE"
       db.execute(
@@ -248,8 +279,10 @@ object Programs {
     if (tables == null) return ""
     val report = StringBuilder()
     val editions = mutableListOf<EditionFacts<String, ProgramFacts, ProgramPlaces>>()
+    val flagged = HashMap<String, String>()
+    val untitled = HashMap<String, String>()
     for (edition in archive.chains(SOURCE).values.flatten()) {
-      val programs = read(tables, edition)
+      val programs = read(tables, edition, check, flagged, untitled)
       if (programs == null) {
         report.append("${edition.editionId}: no programs\n")
         continue
@@ -289,8 +322,60 @@ object Programs {
         db.batch("INSERT INTO $table VALUES ($marks)", list) { it }
       }
     }
-    return report.toString()
+    return report.toString() + checkFlagged(db, flagged, untitled, maxPercent)
   }
+
+  /**
+   * Lists the current course rows served as text, with why, and those that lost their title, and
+   * fails when more than [maxPercent] of the current rows are served as text.
+   */
+  private fun checkFlagged(
+    db: Connection,
+    reasons: Map<String, String>,
+    untitled: Map<String, String>,
+    maxPercent: Double,
+  ): String {
+    val plain = mutableListOf<String>()
+    val dropped = mutableListOf<String>()
+    var total = 0
+    db.query(
+      "SELECT program_key, group_number, item_number, alternative, courses, title " +
+        "FROM current_program_requirement_item " +
+        "ORDER BY program_key, group_number, item_number, alternative"
+    ) {
+      total++
+      val place = "${it.getString(1)} group ${it.getInt(2)} item ${it.getInt(3)}.${it.getInt(4)}"
+      val title = it.getString(6)
+      val reason = title?.let { text -> reasons[text] }
+      if (it.getString(5) == "[]" && reason != null) plain += "  $place: $title ($reason)\n"
+      else if (title == null) untitled[place]?.let { why -> dropped += "  $place: $why\n" }
+    }
+    if (total == 0) return ""
+    val percent = 100.0 * plain.size / total
+    val report =
+      "Program course rows naming no real course, served as text: ${plain.size} of $total " +
+        "(${"%.2f".format(percent)}%, limit $maxPercent%)\n" +
+        plain.joinToString("") +
+        "Program course rows whose title was dropped for the catalog's: ${dropped.size}\n" +
+        dropped.joinToString("")
+    check(percent <= maxPercent) {
+      "${plain.size} of $total program course rows name no real course, more than " +
+        "$maxPercent% (ProgramItemCheck.MAX_FLAGGED_PERCENT):\n$report"
+    }
+    return report
+  }
+
+  /**
+   * A row's codes, which course-data joins with " & ". A subject can hold that joiner itself, as `M
+   * M & I/MICROBIO 528` does, so a piece that doesn't end in its number runs on into the next.
+   */
+  internal fun courses(cell: String): List<String> =
+    cell.split(" & ").fold(mutableListOf()) { codes, piece ->
+      val last = codes.lastOrNull()
+      if (last != null && !last.last().isDigit()) codes[codes.size - 1] = "$last & $piece"
+      else if (piece.isNotEmpty()) codes += piece
+      codes
+    }
 
   private fun jsonArray(values: List<String>) =
     values.joinToString(",", "[", "]") {

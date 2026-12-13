@@ -37,8 +37,19 @@ class ProgramsTest {
       name,
       "code,title,credits_min,credits_max,description,requisites,requisite_status,repeatable," +
         "last_taught_term,page,column,learning_outcomes",
+      // The courses the programs' rows name, so the build's check finds them real.
+      "MATH 221,CALCULUS,5,5,,,,No,,1,1,",
+      "MATH 211,SURVEY OF CALCULUS 1,5,5,,,,No,,1,1,",
+      "MATH 213,SURVEY OF CALCULUS 2,5,5,,,,No,,1,1,",
     )
-    table("catalog_listing", name, "code,subject,number")
+    table(
+      "catalog_listing",
+      name,
+      "code,subject,number",
+      "MATH 221,MATH,221",
+      "MATH 211,MATH,211",
+      "MATH 213,MATH,213",
+    )
     table("catalog_requisite", name, "code,text,status,tree,exclusions")
     table("catalog_requisite_edge", name, "code,required_code,kind")
     table("catalog_designation", name, "code,category,value,designation_code,section_specific")
@@ -114,10 +125,14 @@ class ProgramsTest {
         row(3, "ay:2025-26", 1, "catalog/2025-26-fall/", ""),
       ),
     )
+    for (folder in
+      listOf("catalog/2024-25-fall/", "catalog/2024-25-spring/", "catalog/2025-26-fall/")) {
+      ArchiveTest.writeGuideFiles(dir.resolve("archive"), folder)
+    }
     return Archive.read(dir.resolve("archive"), "c0ffee")
   }
 
-  private fun build(): String {
+  private fun build(archive: Archive = archive(), maxFlaggedPercent: Double = 0.0): String {
     input
       .subjects("266,COMP SCI,Computer Sciences,")
       .offerings("1252,266,200,1,Programming I,266-200,")
@@ -127,9 +142,10 @@ class ProgramsTest {
       emptyList(),
       emptyList(),
       codesFor(input.path),
-      archive = archive(),
+      archive = archive,
       sourceTables = tables,
       history = history,
+      maxFlaggedProgramItemsPercent = maxFlaggedPercent,
     )
   }
 
@@ -317,6 +333,128 @@ class ProgramsTest {
     val report = build()
     assertThat(report).contains("guide-catalog:ay:2024-25:2: no programs")
     assertThat(query(output, "SELECT count(*) FROM current_program")).containsExactly(listOf("4"))
+  }
+
+  @Test
+  fun `fails the build when a served row names no real course`() {
+    edition("2024-25.1")
+    edition("2024-25.2")
+    edition("2025-26.1")
+    table(
+      "program_requirement_item",
+      "2025-26.1",
+      "program,group,item,alternative,courses,title,credits_min,credits_max,page,column",
+      "1,1,1,1,MATH 221,Calculus,3,3,11,1",
+      "1,1,2,1,COMP SCI 6,-8 565 Introduction to Data Visualization,,,11,2",
+    )
+    val error = org.junit.jupiter.api.assertThrows<IllegalStateException> { build() }
+    assertThat(error)
+      .hasMessageThat()
+      .contains(
+        "biology-bs-cals group 1 item 2.1: COMP SCI 6 -8 565 Introduction to Data " +
+          "Visualization (COMP SCI 6 is not a course)"
+      )
+  }
+
+  @Test
+  fun `passes a build with rows naming no real course within the limit, and lists them`() {
+    edition("2024-25.1")
+    edition("2024-25.2")
+    edition("2025-26.1")
+    table(
+      "program_requirement_item",
+      "2025-26.1",
+      "program,group,item,alternative,courses,title,credits_min,credits_max,page,column",
+      "1,1,1,1,MATH 221,Calculus,3,3,11,1",
+      "1,1,2,1,COMP SCI 6,-8 565 Introduction to Data Visualization,,,11,2",
+    )
+    val report = build(maxFlaggedPercent = 50.0)
+    assertThat(report)
+      .contains("Program course rows naming no real course, served as text: 1 of 2 (50.00%")
+    assertThat(
+        query(
+          output,
+          "SELECT courses, title FROM current_program_requirement_item WHERE item_number = 2",
+        )
+      )
+      .containsExactly(listOf("[]", "COMP SCI 6 -8 565 Introduction to Data Visualization"))
+  }
+
+  @Test
+  fun `serves a row naming no real course as text, and drops a real course's wrong title`() {
+    edition("2025-26.1")
+    table(
+      "program_requirement_item",
+      "2025-26.1",
+      "program,group,item,alternative,courses,title,credits_min,credits_max,page,column",
+      "1,1,1,1,MATH 221,Calculus,3,3,11,1",
+      "1,1,2,1,COMP SCI 6,-8 565 Introduction to Data Visualization,,,11,2",
+      "1,1,3,1,MATH 222,5,,,11,2",
+    )
+    val check =
+      ProgramItemCheck(setOf(GuideListing("MATH", 221), GuideListing("MATH", 222)), emptyMap())
+    val flagged = HashMap<String, String>()
+    val untitled = HashMap<String, String>()
+    val programs = Programs.read(tables, archive().editions.last(), check, flagged, untitled)!!
+    assertThat(programs.getValue("biology-bs-cals").first.items.map { it.subList(3, 5) })
+      .containsExactly(
+        listOf("[\"MATH 221\"]", "Calculus"),
+        listOf("[]", "COMP SCI 6 -8 565 Introduction to Data Visualization"),
+        listOf("[\"MATH 222\"]", null),
+      )
+      .inOrder()
+    assertThat(flagged)
+      .containsExactly(
+        "COMP SCI 6 -8 565 Introduction to Data Visualization",
+        "COMP SCI 6 is not a course",
+      )
+    assertThat(untitled)
+      .containsExactly(
+        "biology-bs-cals group 1 item 3.1",
+        "MATH 222, \"5\": the title starts with \"5\"",
+      )
+  }
+
+  @Test
+  fun `keeps a subject holding the joiner in one code`() {
+    assertThat(Programs.courses("M M & I/MICROBIO 528 & BIOCHEM 501"))
+      .containsExactly("M M & I/MICROBIO 528", "BIOCHEM 501")
+      .inOrder()
+    assertThat(Programs.courses("M M & I 341 & M M & I 342"))
+      .containsExactly("M M & I 341", "M M & I 342")
+      .inOrder()
+    assertThat(Programs.courses("RP & SE 300 & MATH 221"))
+      .containsExactly("RP & SE 300", "MATH 221")
+      .inOrder()
+  }
+
+  @Test
+  fun `cites each Guide PDF's archived copy`() {
+    edition("2024-25.1")
+    edition("2024-25.2")
+    edition("2025-26.1")
+    val report = build()
+    // The catalog's courses.pdf, for its courses, and undergrad.pdf, for its programs.
+    assertThat(report).contains("Guide PDFs cited, each with its archived copy: 2")
+    val files =
+      query(output, "SELECT path, asset_url LIKE '${Archive.ASSETS_URL}%' FROM source_file")
+    assertThat(files).contains(listOf("catalog/2025-26-fall/undergrad.pdf", "1"))
+  }
+
+  @Test
+  fun `fails the build when a cited Guide PDF has no archived copy`() {
+    edition("2024-25.1")
+    edition("2024-25.2")
+    edition("2025-26.1")
+    archive()
+    Files.delete(dir.resolve("archive/catalog/2025-26-fall/files.tsv"))
+    val error =
+      org.junit.jupiter.api.assertThrows<IllegalStateException> {
+        build(Archive.read(dir.resolve("archive"), "c0ffee"))
+      }
+    assertThat(error)
+      .hasMessageThat()
+      .contains("catalog/2025-26-fall/undergrad.pdf: no archived copy")
   }
 
   @Test
