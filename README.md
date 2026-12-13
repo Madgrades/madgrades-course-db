@@ -30,7 +30,7 @@ When a change a gate flags is right, such as a catalog that really dropped a des
 
 From a merge to the beta takes about 20 to 25 minutes: the build (about 10), the gates (about 5 to 10, mostly building the verifier on a cold cache), the pin's pull request (about 1), then the deployer's next pull and the download. Production follows an hour to two later.
 
-The pull requests are opened with the Actions token, which starts no workflows by itself, so the sync workflow dispatches each check and they report back to the pull request as commit statuses.
+The sync workflow opens its pull requests with the madgrades-automator app's token, so their checks run as usual, with no approval. The vet job's auto-merge uses the Actions token, whose merges start no workflows on `main`, so the sync workflow waits for the merge and starts the release itself.
 
 ## License
 
