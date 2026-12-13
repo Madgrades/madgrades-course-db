@@ -405,6 +405,98 @@ class CatalogFactsTest {
       .containsExactly(listOf("0"))
   }
 
+  /** COMP SCI 240 and MATH 240, one course cross-listed under both, then catalog entries. */
+  private fun crossListed(
+    computing: List<String>,
+    math: List<String>,
+    earlier: List<String> = emptyList(),
+  ): String {
+    input
+      .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
+      .offerings("1252,266,240,1,Discrete,266-240,", "1252,600,240,1,Discrete,266-240,")
+    edition("2024-25.1", Entry("COMP SCI 240", "A", designations = earlier))
+    edition("2024-25.2", Entry("COMP SCI 240", "A", designations = earlier))
+    edition(
+      "2025-26.1",
+      Entry("COMP SCI 240", "C", designations = computing),
+      Entry("MATH 240", "M", designations = math),
+    )
+    return build()
+  }
+
+  @Test
+  fun `gives no designations to a course whose listings' catalog entries disagree`() {
+    val report =
+      crossListed(
+        listOf("Breadth|Natural Science"),
+        listOf("Breadth|Humanities"),
+        earlier = listOf("Breadth|Natural Science"),
+      )
+
+    assertThat(query(output, "SELECT count(*) FROM current_course_designation"))
+      .containsExactly(listOf("0"))
+    // The line from the year the entries agreed stays in the history.
+    assertThat(query(history, "SELECT value, recorded_seq FROM course_designation_history"))
+      .containsExactly(listOf("Natural Science", "1"))
+    assertThat(query(output, "SELECT catalog_code FROM current_course_description"))
+      .containsExactly(listOf("COMP SCI 240"))
+    assertThat(report)
+      .contains(
+        "Courses without designations because their listings' catalog entries disagree: 1 " +
+          "(COMP SCI 240 and MATH 240)"
+      )
+  }
+
+  @Test
+  fun `counts an entry without designations as disagreeing with one that has them`() {
+    crossListed(emptyList(), listOf("Level|Advanced"))
+
+    assertThat(query(output, "SELECT count(*) FROM current_course_designation"))
+      .containsExactly(listOf("0"))
+  }
+
+  @Test
+  fun `keeps the designations its listings' catalog entries agree on, cited from its main listing`() {
+    val report = crossListed(listOf("Level|Advanced"), listOf("Level|Advanced"))
+
+    assertThat(
+        query(
+          output,
+          "SELECT d.catalog_code, g.value FROM current_course_designation g " +
+            "JOIN current_course_description d USING (course_id)",
+        )
+      )
+      .containsExactly(listOf("COMP SCI 240", "Advanced"))
+    assertThat(report)
+      .contains(
+        "Courses without designations because their listings' catalog entries disagree: 0\n"
+      )
+  }
+
+  @Test
+  fun `fails when a course cites a catalog entry printing none of its listings`() {
+    // Cross-listed as COMP SCI 240 in 2024-25, then only MATH 240: its one catalog entry, COMP
+    // SCI 240, matches it through the old listing, which its page no longer shows.
+    input
+      .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
+      .offerings(
+        "1244,266,240,1,Discrete,266-240,",
+        "1244,600,240,1,Discrete,266-240,",
+        "1262,600,240,1,Discrete,600-240,",
+      )
+    edition("2024-25.1", Entry("COMP SCI 240", "A"))
+    edition("2024-25.2", Entry("COMP SCI 240", "A"))
+    edition("2025-26.1", Entry("COMP SCI 240", "A", designations = listOf("Level|Advanced")))
+
+    val error = assertThrows<IllegalStateException> { build() }
+    assertThat(error)
+      .hasMessageThat()
+      .contains("Catalog entries cited for a course none of whose listings they print:")
+    assertThat(error)
+      .hasMessageThat()
+      .contains("COMP SCI 240 cited for the course listed as [MATH 240]")
+  }
+
   @Test
   fun `fails when requisite coverage drops more than 2 points from the edition before`() {
     courses()
