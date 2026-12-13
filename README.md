@@ -4,7 +4,10 @@ Builds the Madgrades database from [madgrades-course-data](https://github.com/Ma
 
 ## How new data arrives
 
-New course data reaches the Madgrades API with no one acting, and stops at a pull request whenever a check fails:
+New course data reaches the Madgrades API with no one acting, and stops at a pull request whenever a check fails. In short: a push to course-data's `main` → a sync pull request here (auto-merge) → the release gates → publish → a beta pin → promotion after a 60-minute soak → a production pin, and the release is marked the latest.
+
+Each step starts the next one directly. The schedules in these workflows are backstops only: GitHub fires scheduled workflows in this repository rarely and late, so nothing may depend on one running on time.
+
 
 1. [madgrades-course-data](https://github.com/Madgrades/madgrades-course-data) merges new registrar reports on its own (its README describes how).
 2. Whenever course-data's `main` moves, its `notify-course-db.yml` starts [`sync-course-data.yml`](.github/workflows/sync-course-data.yml), which checks whether `main` moved past the pinned submodule; a two-hourly schedule backs this up, though GitHub fires it rarely. When it has, the workflow bumps the `course-data` submodule, builds the database, gives new courses and instructors their codes, and opens a pull request from `sync/course-data`. A build that would break an ID the last release published fails here, and no pull request opens.
