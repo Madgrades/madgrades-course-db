@@ -9,6 +9,9 @@ import java.util.UUID
 data class CatalogCourse(
   val code: String,
   val title: String,
+  /** The fewest and most credits it can be taken for, as printed: 3 and 3 for "3 credits". */
+  val creditsMin: Int,
+  val creditsMax: Int,
   val description: String,
   val learningOutcomes: String,
   val requisites: String,
@@ -53,11 +56,11 @@ data class CatalogEdition(
 }
 
 /**
- * The Guide catalog's facts: each course's description and learning outcomes, its requisites and
- * its designations, at the academic year of the edition that printed them (docs/DATA-HISTORY.md in
- * madgrades.com). The catalog is a latest-policy source, so the current tables hold the newest
- * year's latest edition, and every other version goes to the `_history` tables, which the release
- * keeps out of the served file.
+ * The Guide catalog's facts: each course's description and learning outcomes, its credits, its
+ * requisites and its designations, at the academic year of the edition that printed them
+ * (docs/DATA-HISTORY.md in madgrades.com). The catalog is a latest-policy source, so the current
+ * tables hold the newest year's latest edition, and every other version goes to the `_history`
+ * tables, which the release keeps out of the served file.
  */
 object CatalogFacts {
   const val SOURCE = "guide-catalog"
@@ -98,6 +101,8 @@ object CatalogFacts {
           CatalogCourse(
             code,
             it.getValue("title"),
+            it.getValue("credits_min").toInt(),
+            it.getValue("credits_max").toInt(),
             it.getValue("description"),
             it.getValue("learning_outcomes"),
             it.getValue("requisites"),
@@ -160,18 +165,22 @@ object CatalogFacts {
     val report = StringBuilder()
     val misses = mutableListOf<String>()
     val descriptions = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
+    val credits = mutableListOf<EditionFacts<UUID, List<Int>, List<Int?>>>()
     val requisites = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
     val designations = mutableListOf<EditionFacts<UUID, List<CatalogDesignation>, List<Int?>>>()
     var edges = emptyList<List<String>>()
     var disagreeing = emptyList<String>()
+    var disagreeingCredits = emptyList<String>()
     for (edition in editions) {
       val matches = matcher.matchAll(edition.entries, edition.year)
-      val unlabelled = disagreeingCourses(edition, matcher)
+      val unlabelled = disagreeingCourses(edition, matcher) { it.labels }
+      val uncounted = disagreeingCourses(edition, matcher) { it.credits }
       // The newest edition's requisites are the current ones, so its edges are too.
       if (edition === editions.last()) {
-        // Only courses an entry was kept for had designations to leave out.
+        // Only courses an entry was kept for had designations or credits to leave out.
         val kept = matches.values.mapNotNull { it.courseId }.toSet()
         disagreeing = unlabelled.filterKeys { it in kept }.values.sorted()
+        disagreeingCredits = uncounted.filterKeys { it in kept }.values.sorted()
         val resolved =
           edition.edges.map { e ->
             Triple(matches[e.code]?.courseId, matches[e.requiredCode]?.courseId, e.kind)
@@ -224,6 +233,18 @@ object CatalogFacts {
             },
         )
       )
+      // Like designations, credits are left out where a course's listings' entries print
+      // different ones, since the page can't tell which listing a student came through.
+      credits.add(
+        EditionFacts(
+          edition.edition,
+          matched
+            .filter { (courseId, _) -> courseId !in uncounted }
+            .associate { (courseId, c) ->
+              courseId to (listOf(c.creditsMin, c.creditsMax) to listOf(c.page, c.column))
+            },
+        )
+      )
       designations.add(
         EditionFacts(
           edition.edition,
@@ -242,6 +263,11 @@ object CatalogFacts {
         "Courses without designations because their listings' catalog entries disagree: " +
           "${disagreeing.size}" +
           (if (disagreeing.isEmpty()) "" else " (${disagreeing.joinToString(", ")})") +
+          "\n" +
+          "Courses without credits because their listings' catalog entries disagree: " +
+          "${disagreeingCredits.size}" +
+          (if (disagreeingCredits.isEmpty()) ""
+          else " (${disagreeingCredits.joinToString(", ")})") +
           "\n"
       )
     if (matcher.aliases.isNotEmpty()) {
@@ -263,6 +289,10 @@ object CatalogFacts {
       "text TEXT NOT NULL, tree TEXT CHECK (tree IS NULL OR json_valid(tree)), " +
         "status TEXT NOT NULL, exclusions TEXT CHECK (exclusions IS NULL OR json_valid(exclusions))"
     writeFact(db, "course_description", "$keys, $description, $provenance", 4, descriptions)
+    val credit =
+      "credits_min INTEGER NOT NULL CHECK (credits_min >= 0), " +
+        "credits_max INTEGER NOT NULL CHECK (credits_max >= credits_min)"
+    writeFact(db, "course_credits", "$keys, $credit, $provenance", 2, credits)
     val since = "tree_since_seq INTEGER NOT NULL REFERENCES source_edition(seq)"
     writeFact(db, "course_requisite", "$keys, $requisite, $since, $provenance", 5, requisites) {
       treeSince(it)
@@ -346,24 +376,44 @@ object CatalogFacts {
   }
 
   /**
-   * The courses of [edition] whose listings are printed by catalog entries with different
-   * designation lines, each with those entries' codes. A course page can span several entries, as
-   * when once cross-listed courses are now separate ones (ILS 201, a Natural Science, and HIST SCI
-   * 201, a Humanities). [CatalogMatcher.matchAll] keeps the entry of the course's main listing, but
-   * its labels would be wrong for a student who came through another listing, and the page can't
-   * tell which listing that was, so such a course gets none.
+   * The courses of [edition] whose listings are printed by catalog entries that differ in [fact],
+   * such as their designation lines or credits, each with those entries' codes. A course page can
+   * span several entries, as when once cross-listed courses are now separate ones (ILS 201, a
+   * Natural Science, and HIST SCI 201, a Humanities). [CatalogMatcher.matchAll] keeps the entry of
+   * the course's main listing, but its labels would be wrong for a student who came through another
+   * listing, and the page can't tell which listing that was, so such a course gets none of that
+   * fact.
    */
   internal fun disagreeingCourses(
     edition: CatalogEdition,
     matcher: CatalogMatcher,
-  ): Map<UUID, String> =
-    edition.entries
+    fact: (EntryFacts) -> Any?,
+  ): Map<UUID, String> {
+    val courses = edition.courses.associateBy { it.code }
+    return edition.entries
       .mapNotNull { e -> matcher.match(e, edition.year).courseId?.let { it to e.code } }
       .groupBy({ it.first }, { it.second })
       .filterValues { codes ->
-        codes.map { edition.designations[it].orEmpty().toSet() }.distinct().size > 1
+        codes
+          .map { code ->
+            fact(
+              EntryFacts(
+                edition.designations[code].orEmpty().toSet(),
+                courses[code]?.let { it.creditsMin to it.creditsMax },
+              )
+            )
+          }
+          .distinct()
+          .size > 1
       }
       .mapValues { (_, codes) -> codes.sorted().joinToString(" and ") }
+  }
+
+  /** What one catalog entry prints that a cross-listed course's entries must agree on. */
+  internal data class EntryFacts(
+    val labels: Set<CatalogDesignation>,
+    val credits: Pair<Int, Int>?,
+  )
 
   /**
    * One line per course whose current description cites a catalog entry that prints none of the
@@ -432,16 +482,13 @@ object CatalogFacts {
     return { v -> listOf(since.getValue(v)) }
   }
 
-  private fun writeFact(
+  private fun <V : List<Any?>> writeFact(
     db: Connection,
     name: String,
     columns: String,
     width: Int,
-    editions: List<EditionFacts<UUID, List<String?>, List<Int?>>>,
-    derived:
-      (List<Version<UUID, List<String?>, List<Int?>>>) -> (
-          Version<UUID, List<String?>, List<Int?>>
-        ) -> List<Any?> =
+    editions: List<EditionFacts<UUID, V, List<Int?>>>,
+    derived: (List<Version<UUID, V, List<Int?>>>) -> (Version<UUID, V, List<Int?>>) -> List<Any?> =
       {
         { emptyList() }
       },
@@ -458,7 +505,7 @@ object CatalogFacts {
     val extra = derived(versions)
     val files = HashMap<Int, Long>()
     val marks = List(width + 6) { "?" }.joinToString(", ")
-    fun values(v: Version<UUID, List<String?>, List<Int?>>): List<Any?> {
+    fun values(v: Version<UUID, V, List<Int?>>): List<Any?> {
       val file =
         files.getOrPut(v.printedIn.seq) {
           Editions.fileId(db, v.printedIn, v.printedIn.path + "courses.pdf")

@@ -27,6 +27,7 @@ class CatalogFactsTest {
     val page: Int = 1,
     val tree: String? = null,
     val designations: List<String> = emptyList(),
+    val credits: Pair<Int, Int> = 3 to 3,
   )
 
   private val editionIds =
@@ -59,8 +60,8 @@ class CatalogFactsTest {
         csv(
           it.code,
           "TITLE OF ${it.code}",
-          "3",
-          "3",
+          "${it.credits.first}",
+          "${it.credits.second}",
           it.description,
           it.requisites,
           it.status,
@@ -394,6 +395,31 @@ class CatalogFactsTest {
   }
 
   @Test
+  fun `serves the newest credits and keeps older ones as history`() {
+    courses()
+    edition("2024-25.1", Entry("COMP SCI 200", "A", credits = 3 to 3))
+    edition("2024-25.2", Entry("COMP SCI 200", "A", credits = 3 to 3))
+    edition("2025-26.1", Entry("COMP SCI 200", "A", page = 7, credits = 1 to 4))
+    build()
+
+    assertThat(
+        query(
+          output,
+          "SELECT period_id, credits_min, credits_max, source_page, recorded_seq " +
+            "FROM current_course_credits",
+        )
+      )
+      .containsExactly(listOf("ay:2025-26", "1", "4", "7", "3"))
+    assertThat(
+        query(
+          history,
+          "SELECT credits_min, credits_max, recorded_seq, superseded_seq FROM course_credits_history",
+        )
+      )
+      .containsExactly(listOf("3", "3", "1", "3"))
+  }
+
+  @Test
   fun `leaves out designations of courses it can't match`() {
     courses()
     edition("2024-25.1", Entry("COMP SCI 200", "A"))
@@ -410,6 +436,7 @@ class CatalogFactsTest {
     computing: List<String>,
     math: List<String>,
     earlier: List<String> = emptyList(),
+    credits: Pair<Pair<Int, Int>, Pair<Int, Int>> = (3 to 3) to (3 to 3),
   ): String {
     input
       .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
@@ -418,8 +445,8 @@ class CatalogFactsTest {
     edition("2024-25.2", Entry("COMP SCI 240", "A", designations = earlier))
     edition(
       "2025-26.1",
-      Entry("COMP SCI 240", "C", designations = computing),
-      Entry("MATH 240", "M", designations = math),
+      Entry("COMP SCI 240", "C", designations = computing, credits = credits.first),
+      Entry("MATH 240", "M", designations = math, credits = credits.second),
     )
     return build()
   }
@@ -435,6 +462,9 @@ class CatalogFactsTest {
 
     assertThat(query(output, "SELECT count(*) FROM current_course_designation"))
       .containsExactly(listOf("0"))
+    // Designations disagreeing leaves the credits, which agree, alone.
+    assertThat(query(output, "SELECT credits_min, credits_max FROM current_course_credits"))
+      .containsExactly(listOf("3", "3"))
     // The line from the year the entries agreed stays in the history.
     assertThat(query(history, "SELECT value, recorded_seq FROM course_designation_history"))
       .containsExactly(listOf("Natural Science", "1"))
@@ -445,6 +475,38 @@ class CatalogFactsTest {
         "Courses without designations because their listings' catalog entries disagree: 1 " +
           "(COMP SCI 240 and MATH 240)"
       )
+  }
+
+  @Test
+  fun `gives no credits to a course whose listings' catalog entries print different ones`() {
+    val report = crossListed(emptyList(), emptyList(), credits = (3 to 3) to (4 to 4))
+
+    assertThat(query(output, "SELECT count(*) FROM current_course_credits"))
+      .containsExactly(listOf("0"))
+    // Credits disagreeing leaves the designations, which agree, alone.
+    assertThat(report)
+      .contains(
+        "Courses without designations because their listings' catalog entries disagree: 0\n"
+      )
+    assertThat(report)
+      .contains(
+        "Courses without credits because their listings' catalog entries disagree: 1 " +
+          "(COMP SCI 240 and MATH 240)"
+      )
+  }
+
+  @Test
+  fun `keeps the credits a cross-listed course's catalog entries agree on`() {
+    crossListed(emptyList(), emptyList(), credits = (2 to 3) to (2 to 3))
+
+    assertThat(
+        query(
+          output,
+          "SELECT d.catalog_code, c.credits_min, c.credits_max FROM current_course_credits c " +
+            "JOIN current_course_description d USING (course_id)",
+        )
+      )
+      .containsExactly(listOf("COMP SCI 240", "2", "3"))
   }
 
   @Test
