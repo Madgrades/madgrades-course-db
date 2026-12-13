@@ -139,6 +139,7 @@ def database_checks(
     conn: sqlite3.Connection,
     published: sqlite3.Connection | None,
     bound_pct: float = TABLE_BOUND_PCT,
+    require_compared: bool = False,
 ) -> list[Check]:
     """The built database's catalog and rank tables against the release before's. `bound_pct` is
     wider when the release adds an edition, since the current catalog then moves to it."""
@@ -157,6 +158,10 @@ def database_checks(
         counts.append(f"{table}: {old:,} -> {new:,}" + ("" if change is None else f" ({change:+.1f}%)"))
         if not within(old, new, bound_pct):
             problems.append(f"{table} ({what}): {old:,} -> {new:,} rows, past +/-{bound_pct:.0f}%")
+    # A release before with none of these tables compares nothing, which mustn't pass a release
+    # as in bounds.
+    if require_compared and not counts and not problems:
+        problems.append("the release before has none of the catalog and rank tables")
     checks = [
         Check(
             "Catalog and rank tables within bounds of the release before",
@@ -297,6 +302,16 @@ def edition_checks(tables: Path, published_tables: Path | None) -> list[Check]:
     if not editions:
         return [Check("Per-edition catalog coverage", False, f"no editions in {tables}")]
     old_editions = load_editions(published_tables) if published_tables is not None else []
+    if published_tables is not None and not old_editions:
+        # Given the release before's tables, finding no edition in them means they're wrong, not
+        # that there is nothing to compare.
+        return [
+            Check(
+                "Per-edition catalog and rank coverage vs the release before",
+                False,
+                f"no editions in {published_tables}",
+            )
+        ]
     old_by_key = {(e.source, e.edition): e for e in old_editions}
 
     problems: list[str] = []
@@ -414,6 +429,7 @@ def all_checks(
     published: sqlite3.Connection | None,
     tables: Path | None,
     published_tables: Path | None,
+    require_compared: bool = False,
 ) -> list[Check]:
     adds_edition = (
         tables is not None
@@ -424,7 +440,10 @@ def all_checks(
         )
     )
     checks = database_checks(
-        conn, published, NEW_EDITION.count_pct if adds_edition else TABLE_BOUND_PCT
+        conn,
+        published,
+        NEW_EDITION.count_pct if adds_edition else TABLE_BOUND_PCT,
+        require_compared,
     )
     if tables is not None:
         checks.extend(edition_checks(tables, published_tables))

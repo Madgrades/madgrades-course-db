@@ -396,7 +396,9 @@ def inspect_database(
                 else None
             )
             try:
-                checks = vet_catalog.all_checks(conn, pub_conn, tables_dir, published_tables_dir)
+                checks = vet_catalog.all_checks(
+                    conn, pub_conn, tables_dir, published_tables_dir, require_baseline
+                )
             finally:
                 if pub_conn is not None:
                     pub_conn.close()

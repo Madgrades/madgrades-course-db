@@ -228,6 +228,29 @@ class EditionChecksTest(unittest.TestCase):
         self.assertIn("known from the release before: 2023-24.1 = 2024-25.1", pairs.summary)
 
 
+class NothingComparedTest(unittest.TestCase):
+    def test_a_release_before_without_catalog_tables_fails_when_required(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            built = catalog_db(root / "built.sqlite")
+            empty = sqlite3.connect(root / "empty.sqlite")
+            self.addCleanup(built.close)
+            self.addCleanup(empty.close)
+            name = "Catalog and rank tables within bounds of the release before"
+            self.assertNotIn(name, failed(vet_catalog.database_checks(built, empty)))
+            self.assertIn(
+                name, failed(vet_catalog.database_checks(built, empty, require_compared=True))
+            )
+
+    def test_published_tables_with_no_editions_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            guide(root / "new", "2024-25.1")
+            (root / "old").mkdir()
+            (check,) = failed(vet_catalog.edition_checks(root / "new", root / "old")).values()
+            self.assertIn("no editions in", check.summary)
+
+
 class AllChecksTest(unittest.TestCase):
     def test_widens_the_catalog_bound_when_a_release_adds_an_edition(self) -> None:
         with tempfile.TemporaryDirectory() as d:
