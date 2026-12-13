@@ -8,9 +8,10 @@ name: Sync course data
 # course-data's notify-course-db workflow starts this whenever course-data's main moves. The two-hourly
 # schedule is only a backstop, since GitHub fires it about once in 15 hours.
 #
-# The pull request is opened with the Actions token, so GitHub starts no workflows for it or for
-# its merge. Only workflow_dispatch works with that token, so this workflow dispatches the checks
-# on the pull request's branch, and the release after the merge.
+# The pull request is opened with the madgrades-automator app's token, so its CI and vet run as
+# ordinary pull_request runs; GitHub holds runs for a pull request the Actions token opens until a
+# person approves them. The vet job's auto-merge is the Actions token's, though, and a merge it
+# makes starts no push workflows on main, so the follow job dispatches the release.
 on:
   schedule:
     - cron: "37 */2 * * *"
@@ -48,12 +49,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
-      pull-requests: write
-      actions: write
+      contents: read
     outputs:
-      pr_number: ${{ steps.dispatch.outputs.pr_number }}
-      head_sha: ${{ steps.dispatch.outputs.head_sha }}
+      pr_number: ${{ steps.opened.outputs.pr_number }}
+      head_sha: ${{ steps.opened.outputs.head_sha }}
     steps:
       # Asks the API first, so the usual run, with nothing new, checks out nothing.
       - name: Check upstream course-data
@@ -110,10 +109,22 @@ jobs:
             echo "[Workflow run]($RUN_URL)"
           } > "$RUNNER_TEMP/body.md"
           cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Get a token for this repository
+        id: token
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
+          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
+          owner: Madgrades
+          repositories: madgrades-course-db
+          permission-contents: write
+          permission-pull-requests: write
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         id: cpr
         if: steps.check.outputs.changed == 'true'
         with:
+          token: ${{ steps.token.outputs.token }}
           branch: sync/course-data
           add-paths: |
             course-data
@@ -124,17 +135,13 @@ jobs:
           body-path: ${{ runner.temp }}/body.md
           assignees: thekeenant
           delete-branch: true
-      # Each dispatched run reports to the pull request as a commit status (see ci.yml).
-      - name: Trigger CI and vetting on PR branch
-        id: dispatch
+      - name: Hand the pull request to the follow job
+        id: opened
         if: steps.cpr.outputs.pull-request-operation == 'created' || steps.cpr.outputs.pull-request-operation == 'updated'
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
           HEAD_SHA: ${{ steps.cpr.outputs.pull-request-head-sha }}
         run: |
-          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref sync/course-data
-          gh workflow run vet-submodule-pr.yml --repo "$GITHUB_REPOSITORY" --ref sync/course-data
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
@@ -150,6 +157,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       actions: write
+      checks: read
       pull-requests: read
       statuses: read
     env:
@@ -175,21 +183,34 @@ jobs:
               echo "::error::#$PR_NUMBER was closed without merging."
               exit 1
             fi
-            if [ "$(jq -r .head.sha <<<"$pr")" != "$HEAD_SHA" ]; then
-              echo "::notice::#$PR_NUMBER moved on from $HEAD_SHA; the run that moved it follows it."
-              exit 0
+            # A new head, such as CI's codes commit, gets its own checks; follow those.
+            head=$(jq -r .head.sha <<<"$pr")
+            if [ "$head" != "$HEAD_SHA" ]; then
+              echo "::notice::#$PR_NUMBER moved from $HEAD_SHA to $head; following it."
+              HEAD_SHA=$head
+              idle=0
             fi
-            statuses=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq .statuses)
-            failed=$(jq -r '[.[] | select(.state == "failure" or .state == "error") | .context] | join(", ")' <<<"$statuses")
+            # Checks come as check runs from the pull request's own runs, and as statuses from
+            # dispatched runs (ci.yml's codes job). A failed read just waits for the next try.
+            runs=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq .check_runs) &&
+              statuses=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq .statuses) ||
+              { sleep 60; continue; }
+            checks=$(jq -n --argjson runs "$runs" --argjson statuses "$statuses" \
+              '[($runs[] | {name, state: (.conclusion // .status)}),
+                ($statuses[] | {name: .context, state: .state})]')
+            # Only the required checks decide: GitHub merges once they pass, whatever the rest do.
+            failed=$(jq -r --argjson required "$required" '[.[] | select(.name | IN($required[]))
+              | select(.state | IN("failure", "error", "timed_out", "cancelled"))
+              | "\(.name) (\(.state))"] | unique | join(", ")' <<<"$checks")
             if [ -n "$failed" ]; then
-              echo "::error::#$PR_NUMBER won't merge: $failed failed."
+              echo "::error::#$PR_NUMBER won't merge: $failed."
               exit 1
             fi
             # Every check passed but GitHub hasn't merged: allow a few minutes, then give up,
             # since the vet job refused auto-merge or the branch rules block the merge.
             if jq -e --argjson required "$required" \
-                '[.[] | select(.state == "success") | .context] as $ok | all($required[]; IN($ok[]))' \
-                <<<"$statuses" >/dev/null; then
+                '[.[] | select(.state == "success") | .name] as $ok | all($required[]; IN($ok[]))' \
+                <<<"$checks" >/dev/null; then
               idle=$((idle + 1))
               if [ "$idle" -ge 5 ]; then
                 echo "::error::#$PR_NUMBER passed every check but didn't merge; see its Vet submodule PR run."

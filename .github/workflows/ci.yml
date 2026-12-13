@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The codes job runs CI again on the commit it adds, and the sync workflow on its pull requests:
-  # GitHub doesn't start workflows for pushes or pull requests made with the Actions token.
+  # The codes job runs CI again on the commit it adds: GitHub doesn't start workflows for pushes
+  # made with the Actions token.
   workflow_dispatch:
 
 permissions:

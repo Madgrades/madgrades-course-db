@@ -4,8 +4,9 @@ name: Vet submodule PR
 # checks row counts, growth bounds, the catalog and rank tables and each
 # course-data edition against the newest published release,
 # posts a Markdown scorecard on same-repo PRs, and enables auto-merge only
-# for the sync workflow's submodule-only PRs that pass every check. The sync
-# workflow dispatches it on its branch, since its PRs start no pull_request runs.
+# for the sync workflow's submodule-only PRs that pass every check. CI's codes
+# job dispatches it after pushing a commit with the Actions token, which starts
+# no pull_request runs.
 on:
   pull_request:
   workflow_dispatch:
@@ -96,8 +97,8 @@ jobs:
           echo "::error::One or more database vetting gates failed. See the scorecard in the job summary."
           exit 1
 
-  # Pull requests the sync workflow opens with the Actions token start no pull_request runs, so it
-  # dispatches this workflow on their branch. A dispatched run's checks don't show on the pull
+  # A commit CI's codes job pushes with the Actions token starts no pull_request runs, so it
+  # dispatches this workflow on the branch. A dispatched run's checks don't show on the pull
   # request, so its result goes on the commit as a status named like the vet job, which is the
   # name the branch rules require.
   status:
@@ -192,7 +193,7 @@ jobs:
           needs.vet.outputs.auto_merge_eligible == 'true' &&
           steps.pr.outputs.head_repo == github.repository &&
           steps.pr.outputs.head_ref == 'sync/course-data' &&
-          steps.pr.outputs.author == 'github-actions[bot]'
+          steps.pr.outputs.author == 'madgrades-automator[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
