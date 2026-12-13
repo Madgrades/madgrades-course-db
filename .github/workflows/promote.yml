@@ -14,9 +14,9 @@ name: Promote
 # marks the release production pins as GitHub's latest, so tools that read the latest release get
 # the data students see.
 #
-# GitHub's schedule fires rarely in this repo, about once in 15 hours, so it is only a backstop. release.yml starts this workflow once the beta's
-# pin merges, and a run that finds the beta's release still soaking waits out the rest and starts
-# the next run itself.
+# GitHub's schedule fires rarely in this repo, about once in 15 hours, so it is only a backstop.
+# release.yml starts this workflow once the beta's pin merges, and a run that finds the beta's
+# release still soaking waits out the rest and starts the next run itself.
 #
 # The canary job runs the verifier's third-party crates and holds no write token; the jobs that
 # can write run no third-party code.
