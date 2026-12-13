@@ -163,8 +163,11 @@ object CatalogFacts {
     val requisites = mutableListOf<EditionFacts<UUID, List<String?>, List<Int?>>>()
     val designations = mutableListOf<EditionFacts<UUID, List<CatalogDesignation>, List<Int?>>>()
     var edges = emptyList<List<String>>()
+    var disagreeing = emptyList<String>()
     for (edition in editions) {
       val matches = matcher.matchAll(edition.entries, edition.year)
+      val unlabelled = disagreeingCourses(edition, matcher)
+      if (edition === editions.last()) disagreeing = unlabelled.values.sorted()
       // The newest edition's requisites are the current ones, so its edges are too.
       if (edition === editions.last()) {
         val resolved =
@@ -223,6 +226,7 @@ object CatalogFacts {
         EditionFacts(
           edition.edition,
           matched
+            .filter { (courseId, _) -> courseId !in unlabelled }
             .mapNotNull { (courseId, c) ->
               edition.designations[c.code]?.let { courseId to (it to listOf(c.page, c.column)) }
             }
@@ -231,6 +235,13 @@ object CatalogFacts {
       )
     }
     if (unmatched != null) Files.write(unmatched, listOf("edition_id,code,reason") + misses)
+    if (editions.isNotEmpty())
+      report.append(
+        "Courses without designations because their listings' catalog entries disagree: " +
+          "${disagreeing.size}" +
+          (if (disagreeing.isEmpty()) "" else " (${disagreeing.joinToString(", ")})") +
+          "\n"
+      )
     if (matcher.aliases.isNotEmpty()) {
       report.append(
         "Subject abbreviations learned from cross-listings: " +
@@ -255,6 +266,11 @@ object CatalogFacts {
       treeSince(it)
     }
     writeDesignations(db, keys, provenance, designations)
+    val offPage = offPageCitations(db, editions, matcher)
+    check(offPage.isEmpty()) {
+      "Catalog entries cited for a course none of whose listings they print:\n" +
+        offPage.joinToString("\n")
+    }
     db.execute(
       "CREATE TABLE current_course_requisite_edge (" +
         "course_id TEXT NOT NULL REFERENCES current_course_requisite(course_id), " +
@@ -325,6 +341,64 @@ object CatalogFacts {
     ) {
       it
     }
+  }
+
+  /**
+   * The courses of [edition] whose listings are printed by catalog entries with different
+   * designation lines, each with those entries' codes. A course page can span several entries, as
+   * when once cross-listed courses are now separate ones (ILS 201, a Natural Science, and HIST SCI
+   * 201, a Humanities). [CatalogMatcher.matchAll] keeps the entry of the course's main listing, but
+   * its labels would be wrong for a student who came through another listing, and the page can't
+   * tell which listing that was, so such a course gets none.
+   */
+  internal fun disagreeingCourses(
+    edition: CatalogEdition,
+    matcher: CatalogMatcher,
+  ): Map<UUID, String> =
+    edition.entries
+      .mapNotNull { e -> matcher.match(e, edition.year).courseId?.let { it to e.code } }
+      .groupBy({ it.first }, { it.second })
+      .filterValues { codes ->
+        codes.map { edition.designations[it].orEmpty().toSet() }.distinct().size > 1
+      }
+      .mapValues { (_, codes) -> codes.sorted().joinToString(" and ") }
+
+  /**
+   * One line per course whose current description cites a catalog entry that prints none of the
+   * course's listings, such as a course now listed only as MATH 240 citing COMP SCI 240's entry
+   * because it was once cross-listed. The page shows the entry's labels and links its page in the
+   * catalog, so the entry has to print one of the page's own listings.
+   */
+  internal fun offPageCitations(
+    db: Connection,
+    editions: List<CatalogEdition>,
+    matcher: CatalogMatcher,
+  ): List<String> {
+    val printed = editions.flatMap { it.entries }.associate { it.code to it.listings }
+    val listings = HashMap<String, MutableSet<Listing>>()
+    db.query(
+      "SELECT l.course_id, l.subject_code, c.course_number FROM course_listings l " +
+        "JOIN courses c USING (course_id)"
+    ) {
+      listings
+        .getOrPut(it.getString(1)) { mutableSetOf() }
+        .add(Listing(it.getString(2), it.getInt(3)))
+    }
+    val problems = mutableListOf<String>()
+    db.query(
+      "SELECT course_id, catalog_code FROM current_course_description ORDER BY catalog_code"
+    ) {
+      val course = it.getString(1)
+      val code = it.getString(2)
+      val own = listings[course].orEmpty()
+      val cited =
+        printed[code].orEmpty().flatMap { l ->
+          matcher.subjectCodes(l.abbreviation).orEmpty().map { Listing(it, l.courseNumber) }
+        }
+      if (cited.none { it in own })
+        problems.add("$code cited for course $course, listed as ${own.sortedBy { it.subjectCode }}")
+    }
+    return problems
   }
 
   /** A requisite tree without its `printed` spellings, which a rewording alone changes. */
