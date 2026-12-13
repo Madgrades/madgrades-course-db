@@ -406,12 +406,16 @@ class CatalogFactsTest {
   }
 
   /** COMP SCI 240 and MATH 240, one course cross-listed under both, then catalog entries. */
-  private fun crossListed(computing: List<String>, math: List<String>): String {
+  private fun crossListed(
+    computing: List<String>,
+    math: List<String>,
+    earlier: List<String> = emptyList(),
+  ): String {
     input
       .subjects("266,COMP SCI,Computer Sciences,", "600,MATH,Mathematics,")
       .offerings("1252,266,240,1,Discrete,266-240,", "1252,600,240,1,Discrete,266-240,")
-    edition("2024-25.1", Entry("COMP SCI 240", "A"))
-    edition("2024-25.2", Entry("COMP SCI 240", "A"))
+    edition("2024-25.1", Entry("COMP SCI 240", "A", designations = earlier))
+    edition("2024-25.2", Entry("COMP SCI 240", "A", designations = earlier))
     edition(
       "2025-26.1",
       Entry("COMP SCI 240", "C", designations = computing),
@@ -422,10 +426,18 @@ class CatalogFactsTest {
 
   @Test
   fun `gives no designations to a course whose listings' catalog entries disagree`() {
-    val report = crossListed(listOf("Breadth|Natural Science"), listOf("Breadth|Humanities"))
+    val report =
+      crossListed(
+        listOf("Breadth|Natural Science"),
+        listOf("Breadth|Humanities"),
+        earlier = listOf("Breadth|Natural Science"),
+      )
 
     assertThat(query(output, "SELECT count(*) FROM current_course_designation"))
       .containsExactly(listOf("0"))
+    // The line from the year the entries agreed stays in the history.
+    assertThat(query(history, "SELECT value, recorded_seq FROM course_designation_history"))
+      .containsExactly(listOf("Natural Science", "1"))
     assertThat(query(output, "SELECT catalog_code FROM current_course_description"))
       .containsExactly(listOf("COMP SCI 240"))
     assertThat(report)
@@ -480,7 +492,9 @@ class CatalogFactsTest {
     assertThat(error)
       .hasMessageThat()
       .contains("Catalog entries cited for a course none of whose listings they print:")
-    assertThat(error).hasMessageThat().contains("COMP SCI 240 cited for course")
+    assertThat(error)
+      .hasMessageThat()
+      .contains("COMP SCI 240 cited for the course listed as [MATH 240]")
   }
 
   @Test

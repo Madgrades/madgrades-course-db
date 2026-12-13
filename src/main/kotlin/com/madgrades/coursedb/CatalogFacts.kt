@@ -167,9 +167,11 @@ object CatalogFacts {
     for (edition in editions) {
       val matches = matcher.matchAll(edition.entries, edition.year)
       val unlabelled = disagreeingCourses(edition, matcher)
-      if (edition === editions.last()) disagreeing = unlabelled.values.sorted()
       // The newest edition's requisites are the current ones, so its edges are too.
       if (edition === editions.last()) {
+        // Only courses an entry was kept for had designations to leave out.
+        val kept = matches.values.mapNotNull { it.courseId }.toSet()
+        disagreeing = unlabelled.filterKeys { it in kept }.values.sorted()
         val resolved =
           edition.edges.map { e ->
             Triple(matches[e.code]?.courseId, matches[e.requiredCode]?.courseId, e.kind)
@@ -376,13 +378,17 @@ object CatalogFacts {
   ): List<String> {
     val printed = editions.flatMap { it.entries }.associate { it.code to it.listings }
     val listings = HashMap<String, MutableSet<Listing>>()
+    // Each listing as a person reads it, such as "MATH 240", for the error.
+    val names = HashMap<String, MutableList<String>>()
     db.query(
-      "SELECT l.course_id, l.subject_code, c.course_number FROM course_listings l " +
-        "JOIN courses c USING (course_id)"
+      "SELECT l.course_id, l.subject_code, c.course_number, " +
+        "coalesce((SELECT max(abbreviation) FROM subjects s " +
+        "WHERE s.subject_code = l.subject_code), l.subject_code) " +
+        "FROM course_listings l JOIN courses c USING (course_id) ORDER BY l.position"
     ) {
-      listings
-        .getOrPut(it.getString(1)) { mutableSetOf() }
-        .add(Listing(it.getString(2), it.getInt(3)))
+      val number = it.getString(3).toInt()
+      listings.getOrPut(it.getString(1)) { mutableSetOf() }.add(Listing(it.getString(2), number))
+      names.getOrPut(it.getString(1)) { mutableListOf() }.add("${it.getString(4)} $number")
     }
     val problems = mutableListOf<String>()
     db.query(
@@ -396,7 +402,7 @@ object CatalogFacts {
           matcher.subjectCodes(l.abbreviation).orEmpty().map { Listing(it, l.courseNumber) }
         }
       if (cited.none { it in own })
-        problems.add("$code cited for course $course, listed as ${own.sortedBy { it.subjectCode }}")
+        problems.add("$code cited for the course listed as ${names[course].orEmpty()} ($course)")
     }
     return problems
   }
