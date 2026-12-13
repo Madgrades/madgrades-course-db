@@ -234,6 +234,8 @@ jobs:
     concurrency:
       group: pin-course-db-beta
       cancel-in-progress: false
+    outputs:
+      gated: ${{ steps.gated.outputs.gated }}
     env:
       TAG: ${{ needs.publish.outputs.tag || needs.released.outputs.tag }}
     steps:
@@ -286,7 +288,7 @@ jobs:
   promote:
     name: Start the promotion
     needs: [released, publish, pin-beta]
-    if: always() && needs.pin-beta.result == 'success'
+    if: always() && needs.pin-beta.result == 'success' && needs.pin-beta.outputs.gated == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -297,9 +299,10 @@ jobs:
     steps:
       - run: |
           for _ in $(seq 40); do
+            # A failed read just waits for the next try.
             compose=$(gh api -H "Accept: application/vnd.github.raw" \
-              repos/Madgrades/dockerfiles/contents/compose.beta.yml)
-            if grep -q "MADGRADES_COURSE_DB_RELEASE: $TAG\$" <<<"$compose"; then
+              repos/Madgrades/dockerfiles/contents/compose.beta.yml) || compose=""
+            if grep -qE "^ *MADGRADES_COURSE_DB_RELEASE: $TAG\$" <<<"$compose"; then
               echo "The beta pins $TAG on dockerfiles' main."
               break
             fi
