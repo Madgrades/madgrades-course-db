@@ -12,7 +12,7 @@ that hold no write token, and the tests run them on made-up repositories.
     scripts/promotion.py latest DOCKERFILES --latest TAG --created TAG=ISO8601 ...
         Prints "mark" or "leave": whether GitHub's latest release should move to production's
         pin. It moves forward to a newer release, and back to an older one only when production's
-        pin moved back to it, by a revert.
+        pin moved to it after pinning the latest, as a rollback does.
 """
 
 from __future__ import annotations
@@ -45,10 +45,12 @@ def api_image(dockerfiles: Path, env: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def pin_commits(dockerfiles: Path, env: str, tag: str) -> list[int]:
-    """Commit times, newest first, of main's commits that added or removed `tag` as the pin, by
-    main's own first-parent history so a merge counts from when it merged."""
-    out = subprocess.run(
+def log(dockerfiles: Path, env: str, fmt: str, tag: str | None = None) -> list[str]:
+    """main's commits to compose.<env>.yml, newest first, by its own first-parent history so a
+    merge counts from when it merged; only those that added or removed `tag` as the pin if
+    given."""
+    pickaxe = [f"-SMADGRADES_COURSE_DB_RELEASE: {tag}"] if tag else []
+    return subprocess.run(
         [
             "git",
             "log",
@@ -56,8 +58,8 @@ def pin_commits(dockerfiles: Path, env: str, tag: str) -> list[int]:
             "--diff-merges=first-parent",
             # Without it, git log prints each merge's patch too.
             "--no-patch",
-            "--format=%ct",
-            f"-SMADGRADES_COURSE_DB_RELEASE: {tag}",
+            f"--format={fmt}",
+            *pickaxe,
             "HEAD",
             "--",
             f"compose.{env}.yml",
@@ -67,6 +69,11 @@ def pin_commits(dockerfiles: Path, env: str, tag: str) -> list[int]:
         capture_output=True,
         text=True,
     ).stdout.split()
+
+
+def pin_commits(dockerfiles: Path, env: str, tag: str) -> list[int]:
+    """Commit times, newest first, of main's commits that added or removed `tag` as the pin."""
+    out = log(dockerfiles, env, "%ct", tag)
     times = []
     for line in out:
         if not line.isdigit():
@@ -108,11 +115,21 @@ def mark_latest(dockerfiles: Path, latest: str | None, created: dict[str, str]) 
         return False
     if production not in created:
         raise PinError(f"production pins {production}, which isn't a course-db release")
-    if latest is None or latest not in created or created[production] > created[latest]:
+    if latest is None:
         return True
-    # Older than the latest: only when production went back to it, so its pin was added, then
-    # removed, then added again.
-    return len(pin_commits(dockerfiles, "production", production)) >= 3
+    if latest not in created:
+        raise PinError(f"no creation time for the latest release {latest}")
+    if created[production] > created[latest]:
+        return True
+    # Older than the latest: only when production went back to it, which is when production's
+    # pin of it is no older on main than its last change to the latest (one commit can swap
+    # them). A latest that production never pinned stays.
+    order = log(dockerfiles, "production", "%H")
+    latest_pins = log(dockerfiles, "production", "%H", latest)
+    production_pins = log(dockerfiles, "production", "%H", production)
+    if not latest_pins or not production_pins:
+        return False
+    return order.index(production_pins[0]) <= order.index(latest_pins[0])
 
 
 def main(argv: list[str]) -> int:

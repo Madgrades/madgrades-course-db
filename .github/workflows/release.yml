@@ -5,7 +5,7 @@ name: Release
 # published unless the release gates pass (scripts/release-gate.sh). A release is published as
 # not the latest, with the gates' reports attached, and a PR pins it on the beta in
 # Madgrades/dockerfiles; promote.yml moves it to production and marks it the latest
-# (README.md, "Releases").
+# (README.md, "How new data arrives" and "Release gates").
 #
 # The build and the gates run third-party code (Maven, Docker images, the verifier's crates) in a
 # job whose token can only read; the publish job runs none and checks the gate job's files by
@@ -228,8 +228,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
-              | grep -qx verify-report.json; then
+          # Assigned first, so a failed request fails the job rather than reading as ungated.
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qx verify-report.json <<<"$assets"; then
             echo "gated=true" >> "$GITHUB_OUTPUT"
           else
             # Releases from before the gates; only a gated release is pinned.

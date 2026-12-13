@@ -60,10 +60,17 @@ jobs:
           answer=$(python3 -I scripts/promotion.py due dockerfiles --soak-seconds "$SOAK_SECONDS")
           beta=$(jq -r .beta <<<"$answer")
           production=$(jq -r .production <<<"$answer")
-          # A pin naming no release fails here, saying which, before anything else runs.
+          # A pin naming no release fails here, saying which, before anything else runs; any
+          # other failed request fails with gh's own error.
           for tag in "$beta" "$production"; do
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .tag_name >/dev/null 2>&1 \
-              || { echo "::error::dockerfiles pins $tag, which isn't a course-db release."; exit 1; }
+            if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .tag_name >/dev/null 2>"$RUNNER_TEMP/err"; then
+              if grep -q 'HTTP 404' "$RUNNER_TEMP/err"; then
+                echo "::error::dockerfiles pins $tag, which isn't a course-db release."
+              else
+                cat "$RUNNER_TEMP/err" >&2
+              fi
+              exit 1
+            fi
           done
           echo "Beta: $beta; production: $production. $(jq -r .reason <<<"$answer")."
           echo "beta=$beta" >> "$GITHUB_OUTPUT"
@@ -153,11 +160,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           production=$(sed -nE 's/^ *MADGRADES_COURSE_DB_RELEASE: (db-[^ ]+)$/\1/p' dockerfiles/compose.production.yml)
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          # Only a 404 means there is no latest release; any other failure stops the job, so a
+          # failed request can't move the latest back.
+          if ! latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"$RUNNER_TEMP/err"); then
+            grep -q 'HTTP 404' "$RUNNER_TEMP/err" || { cat "$RUNNER_TEMP/err" >&2; exit 1; }
+            latest=""
+          fi
           created=()
           for tag in $production $latest; do
-            at=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .created_at 2>/dev/null) \
-              && created+=(--created "$tag=$at")
+            at=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .created_at)
+            created+=(--created "$tag=$at")
           done
           decision=$(python3 -I scripts/promotion.py latest dockerfiles --latest "$latest" "${created[@]}")
           if [ "$decision" = mark ]; then

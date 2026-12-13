@@ -295,14 +295,16 @@ def identical_pairs(editions: list[EditionStats]) -> set[tuple[str, str]]:
     return pairs
 
 
-def edition_checks(tables: Path, published_tables: Path | None) -> list[Check]:
+def edition_checks(
+    tables: Path, published_tables: Path | None, require_compared: bool = False
+) -> list[Check]:
     """Each edition's coverage against the release before. A new edition is compared with the
     one before it in its source."""
     editions = load_editions(tables)
     if not editions:
         return [Check("Per-edition catalog coverage", False, f"no editions in {tables}")]
     old_editions = load_editions(published_tables) if published_tables is not None else []
-    if published_tables is not None and not old_editions:
+    if require_compared and published_tables is not None and not old_editions:
         # Given the release before's tables, finding no edition in them means they're wrong, not
         # that there is nothing to compare.
         return [
@@ -446,5 +448,5 @@ def all_checks(
         require_compared,
     )
     if tables is not None:
-        checks.extend(edition_checks(tables, published_tables))
+        checks.extend(edition_checks(tables, published_tables, require_compared))
     return checks

@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import promotion  # noqa: E402
@@ -162,10 +166,71 @@ class LatestTest(unittest.TestCase):
         self.repo.pin("production", A, T0 + 2 * HOUR)
         self.assertTrue(self.mark(B))
 
+    def test_moves_back_to_a_release_production_skipped(self) -> None:
+        # A to C skipping B, then back to B by hand: students see B.
+        self.repo.pin("production", C, T0 + HOUR)
+        self.repo.pin("production", B, T0 + 2 * HOUR)
+        self.assertTrue(self.mark(C))
+
+    def test_marks_when_there_is_no_latest(self) -> None:
+        self.assertTrue(self.mark(None))
+
+    def test_refuses_a_latest_without_a_creation_time(self) -> None:
+        with self.assertRaises(promotion.PinError):
+            promotion.mark_latest(self.repo.root, "db-2026-12-14-fffffff", self.created)
+
     def test_refuses_a_pin_that_is_not_a_release(self) -> None:
         self.repo.pin("production", "db-2026-12-09-ddddddd", T0 + HOUR)
         with self.assertRaises(promotion.PinError):
             self.mark(A)
+
+
+class FailsClosedTest(unittest.TestCase):
+    def test_refuses_a_commit_time_that_is_not_a_number(self) -> None:
+        # What git log printed before --no-patch: a time, then the patch.
+        with mock.patch.object(promotion, "log", return_value=["1800000000", "diff", "--git"]):
+            with self.assertRaises(promotion.PinError):
+                promotion.pin_commits(Path("."), "beta", A)
+
+
+class MainTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.repo = Repo(Path(self.dir.name))
+        self.repo.write("beta", A)
+        self.repo.write("production", A)
+        self.repo.commit("start", T0)
+        self.repo.pin("beta", B, T0 + HOUR)
+
+    def tearDown(self) -> None:
+        self.dir.cleanup()
+
+    def run_main(self, *args: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = promotion.main([*args])
+        return code, out.getvalue()
+
+    def test_prints_whether_production_is_due(self) -> None:
+        code, out = self.run_main("due", str(self.repo.root), "--now", str(T0 + 3 * HOUR))
+        self.assertEqual(code, 0)
+        answer = json.loads(out)
+        self.assertEqual((answer["beta"], answer["production"], answer["due"]), (B, A, True))
+
+    def test_prints_whether_to_mark_the_latest(self) -> None:
+        self.repo.pin("production", B, T0 + 2 * HOUR)
+        created = [f"--created={t}={c}" for t, c in LatestTest.created.items()]
+        self.assertEqual(
+            self.run_main("latest", str(self.repo.root), "--latest", A, *created), (0, "mark\n")
+        )
+        self.assertEqual(
+            self.run_main("latest", str(self.repo.root), "--latest", "", *created), (0, "mark\n")
+        )
+
+    def test_exits_1_on_a_bad_pin(self) -> None:
+        self.repo.pin("production", "db-2026-12-09-ddddddd", T0 + 2 * HOUR)
+        code, _ = self.run_main("latest", str(self.repo.root), "--latest", A)
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

@@ -242,12 +242,15 @@ class NothingComparedTest(unittest.TestCase):
                 name, failed(vet_catalog.database_checks(built, empty, require_compared=True))
             )
 
-    def test_published_tables_with_no_editions_fail(self) -> None:
+    def test_published_tables_with_no_editions_fail_when_required(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             guide(root / "new", "2024-25.1")
             (root / "old").mkdir()
-            (check,) = failed(vet_catalog.edition_checks(root / "new", root / "old")).values()
+            self.assertEqual(failed(vet_catalog.edition_checks(root / "new", root / "old")), {})
+            (check,) = failed(
+                vet_catalog.edition_checks(root / "new", root / "old", require_compared=True)
+            ).values()
             self.assertIn("no editions in", check.summary)
 
 
