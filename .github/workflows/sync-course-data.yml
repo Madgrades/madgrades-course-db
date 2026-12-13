@@ -122,7 +122,8 @@ jobs:
           commit-message: Bump course-data submodule
           title: Bump course-data submodule
           body-path: ${{ runner.temp }}/body.md
-          assignees: thekeenant
+          # No assignee: the pull request merges itself, and the follow job fails the run when it
+          # won't, so nobody needs a notification for each one.
           delete-branch: true
       # Each dispatched run reports to the pull request as a commit status (see ci.yml).
       - name: Trigger CI and vetting on PR branch
