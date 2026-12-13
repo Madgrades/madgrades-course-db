@@ -109,6 +109,9 @@ jobs:
           ref: ${{ env.VERIFIER_REV }}
           path: verifier
           persist-credentials: false
+      - name: Install protoc for the verifier's build
+        if: steps.serves.outputs.due == 'true'
+        run: scripts/install-protoc.sh "$RUNNER_TEMP/protoc"
       - name: Install the verifier's Rust toolchain
         if: steps.serves.outputs.due == 'true'
         working-directory: verifier
@@ -117,6 +120,7 @@ jobs:
         if: steps.serves.outputs.due == 'true'
         with:
           workspaces: verifier
+          shared-key: verifier
       # A canary that lands anywhere but the beta fails, so a redirect to production can't pass.
       - name: Check the beta against the release
         id: canary

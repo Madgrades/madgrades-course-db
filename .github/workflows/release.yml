@@ -94,12 +94,16 @@ jobs:
           ref: ${{ env.VERIFIER_REV }}
           path: verifier
           persist-credentials: false
+      - name: Install protoc for the verifier's build
+        run: scripts/install-protoc.sh "$RUNNER_TEMP/protoc"
       - name: Install the verifier's Rust toolchain
         working-directory: verifier
         run: rustup toolchain install
+      # One cache for every job that builds the verifier; CI's verifier job fills it on main.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: verifier
+          shared-key: verifier
       - name: Find the images the beta pins
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,7 +167,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # Runs no code but gh and coreutils: it holds the token that can publish.
+  # Runs no code but gh, coreutils, grep and sed: it holds the token that can publish.
   publish:
     name: Publish the release
     needs: gate
@@ -194,11 +198,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.gate.outputs.tag }}
+        # GitHub refuses a release body over 125,000 characters, and the build report can be
+        # longer: the notes carry its start and the whole report is attached.
         run: |
+          notes="$RUNNER_TEMP/notes.md"
+          if [ "$(wc -c < report.txt)" -le 100000 ]; then
+            cp report.txt "$notes"
+          else
+            # Whole lines only, so a cut can't split a character.
+            { head -c 100000 report.txt | sed '$d'
+              printf '\n[Cut short: report.txt, attached, has the whole report.]\n'; } > "$notes"
+          fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$TAG" --notes-file report.txt --latest=false \
+            --title "$TAG" --notes-file "$notes" --latest=false \
             course-db.sqlite.gz course-db-fixture.sqlite.gz course-history.sqlite.gz \
-            catalog-unmatched.csv vet-scorecard.md vet-summary.json \
+            catalog-unmatched.csv report.txt vet-scorecard.md vet-summary.json \
             verify-report.md verify-report.json
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
