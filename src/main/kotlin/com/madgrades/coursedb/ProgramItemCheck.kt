@@ -7,7 +7,9 @@ import java.sql.Connection
  * listing, in a Guide catalog edition or the grade reports, and its title must not start with a
  * digit or punctuation unless the course's own catalog title does. A code like "COMP SCI 6" with
  * the title "-8 565 Introduction to Data Visualization" is a table the parse misread. [Programs]
- * serves such a row as the catalog's text, with no course, so the site never shows a made-up code.
+ * serves a row with a wrong code as text, its codes and title as read joined, with no course, so
+ * the site never shows a made-up code; a row with real codes and a wrong title, like "ZOOLOGY 460"
+ * with "5", keeps its courses and loses the title, so the site shows the catalog's.
  *
  * [known] is every listing a catalog edition or the grade reports have, and [titles] the catalog's
  * titles by listing.
@@ -16,18 +18,31 @@ class ProgramItemCheck(
   private val known: Set<GuideListing>,
   private val titles: Map<GuideListing, Set<String>>,
 ) {
-  /** Why a row naming [courses] with [title] is wrong, or null. */
-  fun flag(courses: List<String>, title: String?): String? {
-    val listings = mutableListOf<GuideListing>()
+  /** Why a row naming [courses] with [title] is wrong, or null: its codes first, then its title. */
+  fun flag(courses: List<String>, title: String?): String? = codes(courses) ?: title(courses, title)
+
+  /** Why the codes [courses] name no real course, or null. */
+  fun codes(courses: List<String>): String? {
     for (code in courses) {
       val match = CODE.matchEntire(code) ?: return "$code is not a course code"
       val number = match.groupValues[2].toInt()
-      val subjects = match.groupValues[1].split('/').map { it.trim() }
-      val missing = subjects.filter { GuideListing(it, number) !in known }
+      val missing = subjects(match).filter { GuideListing(it, number) !in known }
       if (missing.isNotEmpty()) {
         return "${missing.joinToString(", ") { "$it $number" }} is not a course"
       }
-      listings += subjects.map { GuideListing(it, number) }
+    }
+    return null
+  }
+
+  /**
+   * Why [title] is wrong for the real codes [courses]: it starts with a digit or punctuation and no
+   * catalog title of theirs does. Null when it is fine.
+   */
+  fun title(courses: List<String>, title: String?): String? {
+    val listings = courses.flatMap { code ->
+      val match = CODE.matchEntire(code) ?: return@flatMap emptyList()
+      val number = match.groupValues[2].toInt()
+      subjects(match).map { GuideListing(it, number) }
     }
     val first = title?.firstOrNull() ?: return null
     if (first.isLetter() || first == '(' || first == '"') return null
@@ -36,12 +51,16 @@ class ProgramItemCheck(
     else "the title starts with \"$first\""
   }
 
+  private fun subjects(match: MatchResult) = match.groupValues[1].split('/').map { it.trim() }
+
   companion object {
     /**
-     * How many served rows may be flagged before the build fails. It is the count course-data's
-     * programs had when it was last set; lower it as the parse improves, never raise it.
+     * The most current course rows, as a percentage of them all, that may name no real course
+     * before the build fails. It was set just above the share course-data's programs had then, 1017
+     * of 39564 (2.57%), so a new edition with the same parse passes; lower it as the parse
+     * improves, never raise it.
      */
-    const val MAX_FLAGGED = 1053
+    const val MAX_FLAGGED_PERCENT = 2.6
 
     /** A code such as `COMP SCI/B M I 567`: subjects joined by slashes, then a number. */
     private val CODE = Regex("""^([A-Z][A-Z&\- ]*(?:/[A-Z][A-Z&\- ]*)*) (\d{1,3})$""")

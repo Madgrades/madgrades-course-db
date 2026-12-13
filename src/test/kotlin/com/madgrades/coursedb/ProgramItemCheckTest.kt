@@ -47,4 +47,19 @@ class ProgramItemCheckTest {
     assertThat(flag(listOf("ART HIST 350"), "19th Century Painting in Europe")).isNull()
     assertThat(flag(listOf("COMP SCI 565"), null)).isNull()
   }
+
+  @Test
+  fun `a code that isn't one, or a cross-listing with one unknown subject, is flagged`() {
+    assertThat(flag(listOf("ST"), "Topics")).isEqualTo("ST is not a course code")
+    assertThat(flag(listOf("COMP SCI/MATH 567"), "Biomedical Image Analysis"))
+      .isEqualTo("MATH 567 is not a course")
+  }
+
+  @Test
+  fun `tells a wrong code from a wrong title`() {
+    val check = ProgramItemCheck(known, titles)
+    assertThat(check.codes(listOf("COMP SCI 565"))).isNull()
+    assertThat(check.title(listOf("COMP SCI 565"), "5")).isEqualTo("the title starts with \"5\"")
+    assertThat(check.codes(listOf("COMP SCI 6"))).isEqualTo("COMP SCI 6 is not a course")
+  }
 }

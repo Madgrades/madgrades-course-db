@@ -40,7 +40,7 @@ object Build {
     sourceTables: Path? = null,
     history: Path? = null,
     catalogUnmatched: Path? = null,
-    maxFlaggedProgramItems: Int = ProgramItemCheck.MAX_FLAGGED,
+    maxFlaggedProgramItemsPercent: Double = ProgramItemCheck.MAX_FLAGGED_PERCENT,
   ): String {
     if (published != null) {
       val missing =
@@ -106,7 +106,14 @@ object Build {
       writeCodes(db, courseCodes, instructorCodes)
       CourseListings.write(db)
       val catalogReport =
-        writeCatalog(db, courses, archive, sourceTables, catalogUnmatched, maxFlaggedProgramItems)
+        writeCatalog(
+          db,
+          courses,
+          archive,
+          sourceTables,
+          catalogUnmatched,
+          maxFlaggedProgramItemsPercent,
+        )
       writeLookupIndexes(db)
       Aggregates.write(db)
       MaterializedViews.write(db)
@@ -139,7 +146,7 @@ object Build {
     archive: Archive,
     tables: Path?,
     unmatched: Path?,
-    maxFlagged: Int,
+    maxFlaggedPercent: Double,
   ): String {
     val editions = if (tables == null) emptyList() else CatalogFacts.read(tables, archive)
     val abbreviations = mutableMapOf<String, String>()
@@ -162,8 +169,8 @@ object Build {
     val skipped = archive.offChain(CatalogFacts.SOURCE)
     return CatalogFacts.write(db, editions, matcher, unmatched) +
       EnrollmentRanks.write(db, tables, archive, courses, matcher) +
-      Programs.write(db, tables, archive, ProgramItemCheck.learn(db, editions), maxFlagged) +
-      Editions.checkGuideFiles(db, archive) +
+      Programs.write(db, tables, archive, ProgramItemCheck.learn(db, editions), maxFlaggedPercent) +
+      Editions.checkGuideFiles(db) +
       skipped.joinToString("") { "${it.editionId}: off its key's chain of editions, not loaded\n" }
   }
 

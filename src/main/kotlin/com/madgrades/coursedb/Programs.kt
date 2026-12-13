@@ -113,14 +113,17 @@ object Programs {
 
   /**
    * One edition's programs by key, from [tables], or null when the edition printed none. A course
-   * row [flag] gives a reason for names no course: its codes and title become its title, as the
-   * catalog prints them, and [flagged] gets the text and the reason.
+   * row whose codes [check] finds no real course for is served as text, its codes and title as read
+   * joined, with no courses, and [flagged] gets the text and the reason. A row with real codes and
+   * a title [check] finds wrong keeps its courses and loses the title, and [untitled] gets its
+   * codes and the reason.
    */
   fun read(
     tables: Path,
     edition: Edition,
-    flag: (List<String>, String?) -> String? = { _, _ -> null },
+    check: ProgramItemCheck? = null,
     flagged: MutableMap<String, String> = HashMap(),
+    untitled: MutableMap<String, String> = HashMap(),
   ): Map<String, Pair<ProgramFacts, ProgramPlaces>>? {
     val name = CatalogFacts.fileName(edition)
     fun table(table: String): List<Map<String, String>>? {
@@ -202,14 +205,24 @@ object Programs {
           programItems.map {
             val codes = courses(it.getValue("courses"))
             val title = it.getValue("title").ifEmpty { null }
-            val text = "${codes.joinToString(" & ")} ${title.orEmpty()}".trim()
-            val plain = flag(codes, title)?.also { reason -> flagged[text] = reason } != null
+            val joined = codes.joinToString(" & ")
+            val text = "$joined ${title.orEmpty()}".trim()
+            val plain = check?.codes(codes)?.also { reason -> flagged[text] = reason } != null
+            // By the row's place, as the current table has it; a later edition's row there
+            // replaces an earlier one's.
+            val place =
+              "$key group ${it.getValue("group")} item ${it.getValue("item")}." +
+                it.getValue("alternative")
+            val why = if (plain) null else check?.title(codes, title)
+            if (why != null) untitled[place] = "$joined, \"$title\": $why"
+            else untitled.remove(place)
+            val dropTitle = why != null
             listOf(
               it.getValue("group").toInt(),
               it.getValue("item").toInt(),
               it.getValue("alternative").toInt(),
               jsonArray(if (plain) emptyList() else codes),
-              if (plain) text else title,
+              if (plain) text else if (dropTitle) null else title,
               it.getValue("credits_min").toIntOrNull(),
               it.getValue("credits_max").toIntOrNull(),
             )
@@ -241,16 +254,16 @@ object Programs {
 
   /**
    * Writes the current and `_history` tables of [archive]'s programs from [tables], or empty ones
-   * without [tables], so every build has the same schema. A course row [check] flags is served as
-   * the catalog's text, and the build fails when more than [limit] current rows are. Returns the
-   * report's lines.
+   * without [tables], so every build has the same schema. A course row whose codes [check] finds no
+   * real course for is served as text, and the build fails when more than [maxPercent] of the
+   * current rows are; see [read]. Returns the report's lines.
    */
   fun write(
     db: Connection,
     tables: Path?,
     archive: Archive,
-    check: ProgramItemCheck = ProgramItemCheck(emptySet(), emptyMap()),
-    limit: Int = ProgramItemCheck.MAX_FLAGGED,
+    check: ProgramItemCheck,
+    maxPercent: Double = ProgramItemCheck.MAX_FLAGGED_PERCENT,
   ): String {
     for ((name, columns, key) in TABLES) {
       val all = "$KEYS, $columns, $PROVENANCE"
@@ -267,8 +280,9 @@ object Programs {
     val report = StringBuilder()
     val editions = mutableListOf<EditionFacts<String, ProgramFacts, ProgramPlaces>>()
     val flagged = HashMap<String, String>()
+    val untitled = HashMap<String, String>()
     for (edition in archive.chains(SOURCE).values.flatten()) {
-      val programs = read(tables, edition, check::flag, flagged)
+      val programs = read(tables, edition, check, flagged, untitled)
       if (programs == null) {
         report.append("${edition.editionId}: no programs\n")
         continue
@@ -308,15 +322,21 @@ object Programs {
         db.batch("INSERT INTO $table VALUES ($marks)", list) { it }
       }
     }
-    return report.toString() + checkFlagged(db, flagged, limit)
+    return report.toString() + checkFlagged(db, flagged, untitled, maxPercent)
   }
 
   /**
-   * Lists the current course rows served as the catalog's text, with why, and fails when there are
-   * more than [limit].
+   * Lists the current course rows served as text, with why, and those that lost their title, and
+   * fails when more than [maxPercent] of the current rows are served as text.
    */
-  private fun checkFlagged(db: Connection, reasons: Map<String, String>, limit: Int): String {
-    val rows = mutableListOf<String>()
+  private fun checkFlagged(
+    db: Connection,
+    reasons: Map<String, String>,
+    untitled: Map<String, String>,
+    maxPercent: Double,
+  ): String {
+    val plain = mutableListOf<String>()
+    val dropped = mutableListOf<String>()
     var total = 0
     db.query(
       "SELECT program_key, group_number, item_number, alternative, courses, title " +
@@ -324,21 +344,23 @@ object Programs {
         "ORDER BY program_key, group_number, item_number, alternative"
     ) {
       total++
-      if (it.getString(5) != "[]") return@query
-      val text = it.getString(6)
-      rows +=
-        "  ${it.getString(1)} group ${it.getInt(2)} item ${it.getInt(3)}.${it.getInt(4)}: " +
-          "$text (${reasons[text]})\n"
+      val place = "${it.getString(1)} group ${it.getInt(2)} item ${it.getInt(3)}.${it.getInt(4)}"
+      val title = it.getString(6)
+      val reason = title?.let { text -> reasons[text] }
+      if (it.getString(5) == "[]" && reason != null) plain += "  $place: $title ($reason)\n"
+      else if (title == null) untitled[place]?.let { why -> dropped += "  $place: $why\n" }
     }
     if (total == 0) return ""
+    val percent = 100.0 * plain.size / total
     val report =
-      "Program course rows naming no real course, served as text: ${rows.size} of $total " +
-        "(limit $limit)\n" +
-        rows.joinToString("")
-    check(rows.size <= limit) {
-      "${rows.size} program course rows name no real course or have a title starting with a " +
-        "digit or punctuation, more than the limit of $limit (ProgramItemCheck.MAX_FLAGGED):\n" +
-        report
+      "Program course rows naming no real course, served as text: ${plain.size} of $total " +
+        "(${"%.2f".format(percent)}%, limit $maxPercent%)\n" +
+        plain.joinToString("") +
+        "Program course rows whose title was dropped for the catalog's: ${dropped.size}\n" +
+        dropped.joinToString("")
+    check(percent <= maxPercent) {
+      "${plain.size} of $total program course rows name no real course, more than " +
+        "$maxPercent% (ProgramItemCheck.MAX_FLAGGED_PERCENT):\n$report"
     }
     return report
   }
