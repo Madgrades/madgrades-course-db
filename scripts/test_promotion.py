@@ -172,6 +172,19 @@ class LatestTest(unittest.TestCase):
         self.repo.pin("production", B, T0 + 2 * HOUR)
         self.assertTrue(self.mark(C))
 
+    def test_moves_back_after_merged_pins(self) -> None:
+        # Pin PRs land as merge commits; the branch commits are older than the merges.
+        self.repo.merge_pin("production", B, T0 + HOUR, T0 + 2 * HOUR)
+        self.repo.merge_pin("production", A, T0 + 3 * HOUR, T0 + 4 * HOUR)
+        self.assertTrue(self.mark(B))
+
+    def test_moves_back_from_a_latest_production_left_long_ago(self) -> None:
+        # A to C to B to A, latest still C: production went back from C, so A it is.
+        self.repo.pin("production", C, T0 + HOUR)
+        self.repo.pin("production", B, T0 + 2 * HOUR)
+        self.repo.pin("production", A, T0 + 3 * HOUR)
+        self.assertTrue(self.mark(C))
+
     def test_marks_when_there_is_no_latest(self) -> None:
         self.assertTrue(self.mark(None))
 

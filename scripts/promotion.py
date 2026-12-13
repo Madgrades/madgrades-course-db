@@ -121,15 +121,10 @@ def mark_latest(dockerfiles: Path, latest: str | None, created: dict[str, str]) 
         raise PinError(f"no creation time for the latest release {latest}")
     if created[production] > created[latest]:
         return True
-    # Older than the latest: only when production went back to it, which is when production's
-    # pin of it is no older on main than its last change to the latest (one commit can swap
-    # them). A latest that production never pinned stays.
-    order = log(dockerfiles, "production", "%H")
-    latest_pins = log(dockerfiles, "production", "%H", latest)
-    production_pins = log(dockerfiles, "production", "%H", production)
-    if not latest_pins or not production_pins:
-        return False
-    return order.index(production_pins[0]) <= order.index(latest_pins[0])
+    # Older than the latest: only when production went back from the latest, so a latest that
+    # production never pinned stays. The file holds one pin (pin() checks), so once production
+    # pinned the latest, its current, older pin came at or after that and is a rollback.
+    return bool(log(dockerfiles, "production", "%H", latest))
 
 
 def main(argv: list[str]) -> int:
