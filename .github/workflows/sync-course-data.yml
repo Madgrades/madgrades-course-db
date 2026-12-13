@@ -214,3 +214,4 @@ jobs:
       - run: |
           gh workflow enable sync-course-data.yml
           gh workflow enable release.yml
+          gh workflow enable promote.yml

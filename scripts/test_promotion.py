@@ -90,8 +90,12 @@ class PromotionTest(unittest.TestCase):
 
     def test_waits_out_the_soak(self) -> None:
         self.repo.pin("beta", B, T0 + HOUR)
-        self.assertFalse(self.due(T0 + HOUR + 59 * 60)["due"])
-        self.assertTrue(self.due(T0 + 2 * HOUR)["due"])
+        early = self.due(T0 + HOUR + 59 * 60)
+        self.assertFalse(early["due"])
+        self.assertEqual(early["wait"], 60)
+        on_time = self.due(T0 + 2 * HOUR)
+        self.assertTrue(on_time["due"])
+        self.assertEqual(on_time["wait"], 0)
 
     def test_times_a_merged_pin_from_its_merge(self) -> None:
         # Committed on its branch long ago, merged just now: not soaked.
@@ -123,7 +127,10 @@ class PromotionTest(unittest.TestCase):
         self.assertIn("api-v2 image", answer["reason"])
 
     def test_is_not_due_when_both_serve_the_release(self) -> None:
-        self.assertFalse(self.due(T0 + 10 * HOUR)["due"])
+        answer = self.due(T0 + 10 * HOUR)
+        self.assertFalse(answer["due"])
+        # Nothing to wait for: only an unfinished soak asks for another run.
+        self.assertEqual(answer["wait"], 0)
 
     def test_refuses_two_pins(self) -> None:
         path = self.repo.root / "compose.beta.yml"

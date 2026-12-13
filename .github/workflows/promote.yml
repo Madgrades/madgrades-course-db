@@ -1,7 +1,7 @@
 name: Promote
 
-# Moves the release the beta serves to production (README.md, "How new data arrives"). Every hour
-# it reads the pins in Madgrades/dockerfiles (scripts/promotion.py). Production is due the beta's
+# Moves the release the beta serves to production (README.md, "How new data arrives"). Each run
+# reads the pins in Madgrades/dockerfiles (scripts/promotion.py). Production is due the beta's
 # release once all of these hold:
 #
 # - the beta's pin has been on dockerfiles' main for an hour;
@@ -14,12 +14,21 @@ name: Promote
 # marks the release production pins as GitHub's latest, so tools that read the latest release get
 # the data students see.
 #
+# GitHub's schedule fires rarely in this repo, about once in 15 hours, so it is only a backstop.
+# release.yml starts this workflow once the beta's pin merges. A run that finds the beta's release
+# still soaking waits out the rest and starts the next run itself; one that finds the soak over
+# but the beta not serving the release, or its canary failing, tries again a few times.
+#
 # The canary job runs the verifier's third-party crates and holds no write token; the jobs that
 # can write run no third-party code.
 on:
   schedule:
     - cron: "37 * * * *"
   workflow_dispatch:
+    inputs:
+      tries:
+        description: Runs so far that found the soak over but the beta not ready
+        default: "0"
 
 permissions: {}
 
@@ -42,6 +51,8 @@ jobs:
     outputs:
       due: ${{ steps.serves.outputs.due == 'true' && steps.canary.outcome == 'success' }}
       tag: ${{ steps.pins.outputs.beta }}
+      wait: ${{ steps.pins.outputs.wait }}
+      pins-due: ${{ steps.pins.outputs.due }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +87,7 @@ jobs:
           echo "Beta: $beta; production: $production. $(jq -r .reason <<<"$answer")."
           echo "beta=$beta" >> "$GITHUB_OUTPUT"
           echo "due=$(jq -r .due <<<"$answer")" >> "$GITHUB_OUTPUT"
+          echo "wait=$(jq -r .wait <<<"$answer")" >> "$GITHUB_OUTPUT"
       # The beta answers only with its check cookie; without it, it redirects to production.
       - name: Check the beta serves the release
         id: serves
@@ -141,6 +153,39 @@ jobs:
           name: beta-canary
           path: ${{ runner.temp }}/beta-canary.*
           if-no-files-found: ignore
+
+  # Holds the concurrency group while it waits, so other runs queue behind it and the newest
+  # replaces the rest. After the soak, a beta still deploying or a flaky canary gets six more
+  # tries ten minutes apart, then waits for the schedule.
+  again:
+    name: Check again later
+    needs: check
+    if: >-
+      always() && needs.check.result != 'cancelled' &&
+      (fromJSON(needs.check.outputs.wait || '0') > 0 ||
+        (needs.check.outputs.pins-due == 'true' && needs.check.outputs.due != 'true' &&
+          fromJSON(inputs.tries || '0') < 6))
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WAIT: ${{ needs.check.outputs.wait || '0' }}
+      TRIES: ${{ inputs.tries || '0' }}
+    steps:
+      - run: |
+          if [ "$WAIT" -gt 0 ]; then
+            # Wakes a minute after the soak ends, so the next run finds it over. The cap keeps a
+            # pin commit dated in the future inside the timeout, checking again hourly.
+            sleep "$(( (WAIT < SOAK_SECONDS ? WAIT : SOAK_SECONDS) + 60 ))"
+            # A soak only follows a fresh pin, which gets its own six tries.
+            tries=0
+          else
+            sleep 600
+            tries=$((TRIES + 1))
+          fi
+          gh workflow run promote.yml --repo "$GITHUB_REPOSITORY" --ref main -f tries="$tries"
 
   # Marks the release production pins as GitHub's latest: forward to a newer release, and back to
   # an older one only when production's pin went back to it.
