@@ -191,13 +191,16 @@ jobs:
               idle=0
             fi
             # Checks come as check runs from the pull request's own runs, and as statuses from
-            # dispatched runs (ci.yml's codes job).
-            checks=$(jq -n \
-              --argjson runs "$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq .check_runs)" \
-              --argjson statuses "$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq .statuses)" \
+            # dispatched runs (ci.yml's codes job). A failed read just waits for the next try.
+            runs=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq .check_runs) &&
+              statuses=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/status" --jq .statuses) ||
+              { sleep 60; continue; }
+            checks=$(jq -n --argjson runs "$runs" --argjson statuses "$statuses" \
               '[($runs[] | {name, state: (.conclusion // .status)}),
                 ($statuses[] | {name: .context, state: .state})]')
-            failed=$(jq -r '[.[] | select(.state | IN("failure", "error", "timed_out", "action_required"))
+            # Only the required checks decide: GitHub merges once they pass, whatever the rest do.
+            failed=$(jq -r --argjson required "$required" '[.[] | select(.name | IN($required[]))
+              | select(.state | IN("failure", "error", "timed_out", "cancelled"))
               | "\(.name) (\(.state))"] | unique | join(", ")' <<<"$checks")
             if [ -n "$failed" ]; then
               echo "::error::#$PR_NUMBER won't merge: $failed."
