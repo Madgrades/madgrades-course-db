@@ -278,3 +278,31 @@ jobs:
         run: |
           gh auth setup-git
           scripts/pin-course-db "$TAG" beta
+
+  # GitHub's schedule fires promote.yml rarely in this repo, so this run starts it once the beta's
+  # pin is on dockerfiles' main; a promote run that finds the release still soaking waits and
+  # starts the next. A pin that doesn't merge, such as one a person closed, still starts it, which
+  # does nothing.
+  promote:
+    name: Start the promotion
+    needs: [released, publish, pin-beta]
+    if: always() && needs.pin-beta.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.publish.outputs.tag || needs.released.outputs.tag }}
+    steps:
+      - run: |
+          for _ in $(seq 40); do
+            compose=$(gh api -H "Accept: application/vnd.github.raw" \
+              repos/Madgrades/dockerfiles/contents/compose.beta.yml)
+            if grep -q "MADGRADES_COURSE_DB_RELEASE: $TAG\$" <<<"$compose"; then
+              echo "The beta pins $TAG on dockerfiles' main."
+              break
+            fi
+            sleep 30
+          done
+          gh workflow run promote.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -14,6 +14,10 @@ name: Promote
 # marks the release production pins as GitHub's latest, so tools that read the latest release get
 # the data students see.
 #
+# GitHub's schedule fires rarely in this repo, about once in 15 hours, so it is only a backstop. release.yml starts this workflow once the beta's
+# pin merges, and a run that finds the beta's release still soaking waits out the rest and starts
+# the next run itself.
+#
 # The canary job runs the verifier's third-party crates and holds no write token; the jobs that
 # can write run no third-party code.
 on:
@@ -42,6 +46,7 @@ jobs:
     outputs:
       due: ${{ steps.serves.outputs.due == 'true' && steps.canary.outcome == 'success' }}
       tag: ${{ steps.pins.outputs.beta }}
+      wait: ${{ steps.pins.outputs.wait }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +81,7 @@ jobs:
           echo "Beta: $beta; production: $production. $(jq -r .reason <<<"$answer")."
           echo "beta=$beta" >> "$GITHUB_OUTPUT"
           echo "due=$(jq -r .due <<<"$answer")" >> "$GITHUB_OUTPUT"
+          echo "wait=$(jq -r .wait <<<"$answer")" >> "$GITHUB_OUTPUT"
       # The beta answers only with its check cookie; without it, it redirects to production.
       - name: Check the beta serves the release
         id: serves
@@ -144,6 +150,25 @@ jobs:
 
   # Marks the release production pins as GitHub's latest: forward to a newer release, and back to
   # an older one only when production's pin went back to it.
+  # Holds the concurrency group while it waits, so other runs queue behind it and the newest
+  # replaces the rest; the run it starts finds the soak over.
+  again:
+    name: Check again after the soak
+    needs: check
+    if: fromJSON(needs.check.outputs.wait || '0') > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WAIT: ${{ needs.check.outputs.wait }}
+    steps:
+      - run: |
+          # A minute over the soak, and never longer than the soak itself.
+          sleep "$(( (WAIT < SOAK_SECONDS ? WAIT : SOAK_SECONDS) + 60 ))"
+          gh workflow run promote.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   latest:
     name: Mark production's release the latest
     runs-on: ubuntu-latest

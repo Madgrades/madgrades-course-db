@@ -85,8 +85,9 @@ def pin_commits(dockerfiles: Path, env: str, tag: str) -> list[int]:
 def due(dockerfiles: Path, soak_seconds: int, now: int) -> dict[str, object]:
     beta, production = pin(dockerfiles, "beta"), pin(dockerfiles, "production")
 
-    def answer(is_due: bool, reason: str) -> dict[str, object]:
-        return {"beta": beta, "production": production, "due": is_due, "reason": reason}
+    def answer(is_due: bool, reason: str, wait: int = 0) -> dict[str, object]:
+        # wait: seconds until the soak ends, when that is all that stands in the way.
+        return {"beta": beta, "production": production, "due": is_due, "reason": reason, "wait": wait}
 
     if beta == production:
         return answer(False, f"production already serves {beta}")
@@ -105,6 +106,7 @@ def due(dockerfiles: Path, soak_seconds: int, now: int) -> dict[str, object]:
         return answer(
             False,
             f"the beta has had {beta} for {age // 60} minutes; promoting after {soak_seconds // 60}",
+            soak_seconds - age,
         )
     return answer(True, f"the beta has had {beta} for {age // 60} minutes")
 
