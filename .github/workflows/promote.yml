@@ -179,7 +179,8 @@ jobs:
             # Wakes a minute after the soak ends, so the next run finds it over. The cap keeps a
             # pin commit dated in the future inside the timeout, checking again hourly.
             sleep "$(( (WAIT < SOAK_SECONDS ? WAIT : SOAK_SECONDS) + 60 ))"
-            tries=$TRIES
+            # A soak only follows a fresh pin, which gets its own six tries.
+            tries=0
           else
             sleep 600
             tries=$((TRIES + 1))
