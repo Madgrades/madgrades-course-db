@@ -24,7 +24,7 @@ git submodule update --init --depth 1
 scripts/build-database.sh target/build
 ```
 
-The script exports course-data's tables with its pinned extractor, builds `target/build/course-db.sqlite` and prints how its IDs compare with the legacy ones. It checks the build against the latest release, and fails if any ID the release published would stop working. Then add those IDs to the legacy IDs, and commit the change to `legacy_ids/offerings.csv`:
+The script exports course-data's tables with its pinned extractor, builds `target/build/course-db.sqlite` and prints how its IDs compare with the legacy ones. It checks the build against the newest release, and fails if any ID the release published would stop working. Then add those IDs to the legacy IDs, and commit the change to `legacy_ids/offerings.csv`:
 
 ```bash
 java -jar target/madgrades-course-db.jar retire --database target/build/course-data/*.sqlite --published target/build/published/course-db.sqlite
@@ -48,7 +48,7 @@ java -jar target/madgrades-course-db.jar search --database target/build/course-d
 
 `fixture` builds the small database the API's and the site's end-to-end tests use; see [fixture/README.md](fixture/README.md).
 
-Each commit to main publishes the database as a release. Pull requests build it too, and show the ID comparison in the job summary.
+Each commit to main publishes the database as a release once it passes the release gates (README.md, "Release gates"). Pull requests build it too, and show the ID comparison in the job summary.
 
 ## Config
 

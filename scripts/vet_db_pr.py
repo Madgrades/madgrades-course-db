@@ -20,6 +20,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
+# Run with -I, which leaves this folder off the path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vet_catalog  # noqa: E402
+
 ALLOWED_SUBMODULE_PATH = "course-data"
 # The ledgers of permanent short codes. A course-data update that brings new courses or
 # instructors appends their rows; any other change to a ledger needs a person.
@@ -45,6 +49,9 @@ class GateResult:
     passed: bool
     summary: str
     details: tuple[str, ...] = ()
+    # Failed, but a person accepted the change for this course-data commit
+    # (config/accepted-data-changes.tsv).
+    accepted: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,6 +179,11 @@ def inspect_database(
     head_ref: str = "HEAD",
     max_growth_pct: float = DEFAULT_MAX_GROWTH_PCT,
     base_ref: str | None = None,
+    tables_dir: Path | None = None,
+    published_tables_dir: Path | None = None,
+    acceptances: Iterable[vet_catalog.Acceptance] = (),
+    course_data_commit: str | None = None,
+    require_baseline: bool = False,
 ) -> DbVetReport:
     narrow_scope_ok, non_submodule_files = check_narrow_scope(changed_files)
 
@@ -300,7 +312,7 @@ def inspect_database(
             details=tuple(null_key_violations[:10]),
         ),
         GateResult(
-            name="Non-negative growth vs latest release",
+            name="Non-negative growth vs the release before",
             passed=len(negative_growth_violations) == 0,
             summary=(
                 "no published baseline"
@@ -353,6 +365,46 @@ def inspect_database(
             )
         )
 
+    # A release must be compared with the one before it: without a baseline the growth and
+    # per-edition checks pass by having nothing to compare.
+    if require_baseline:
+        missing = [
+            name
+            for name, present in (
+                ("the published database", has_published),
+                ("course-data's tables", tables_dir is not None and tables_dir.is_dir()),
+                (
+                    "the published release's course-data tables",
+                    published_tables_dir is not None and published_tables_dir.is_dir(),
+                ),
+            )
+            if not present
+        ]
+        gates.append(
+            GateResult(
+                name="Baseline to compare with",
+                passed=not missing,
+                summary="the previous release" if not missing else "missing " + ", ".join(missing),
+            )
+        )
+
+    if db_path.is_file():
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            pub_conn = (
+                sqlite3.connect(f"file:{published_db_path}?mode=ro", uri=True)
+                if has_published and published_db_path is not None
+                else None
+            )
+            try:
+                checks = vet_catalog.all_checks(
+                    conn, pub_conn, tables_dir, published_tables_dir, require_baseline
+                )
+            finally:
+                if pub_conn is not None:
+                    pub_conn.close()
+        gates.extend(GateResult(c.name, c.passed, c.summary, c.details) for c in checks)
+
+    gates = [accept(g, list(acceptances), course_data_commit) for g in gates]
     all_gates_passed = all(g.passed for g in gates)
     auto_merge_eligible = narrow_scope_ok and all_gates_passed
 
@@ -365,6 +417,21 @@ def inspect_database(
         has_published_baseline=has_published,
         table_stats=tuple(table_stats),
         gates=tuple(gates),
+    )
+
+
+def accept(
+    gate: GateResult, acceptances: list[vet_catalog.Acceptance], course_data_commit: str | None
+) -> GateResult:
+    """The gate, passed if it failed and a person accepted its change for this course-data
+    commit."""
+    if gate.passed:
+        return gate
+    reason = vet_catalog.accepted_reason(acceptances, course_data_commit, gate.name)
+    if reason is None:
+        return gate
+    return GateResult(
+        gate.name, True, f"accepted ({reason}): {gate.summary}", gate.details, accepted=True
     )
 
 
@@ -429,10 +496,10 @@ def render_markdown(report: DbVetReport) -> str:
         ]
     )
     for g in report.gates:
-        status = "PASS" if g.passed else "FAIL"
+        status = "ACCEPTED" if g.accepted else "PASS" if g.passed else "FAIL"
         lines.append(f"| {g.name} | {status} | {g.summary} |")
 
-    failed_details = [g for g in report.gates if not g.passed and g.details]
+    failed_details = [g for g in report.gates if (not g.passed or g.accepted) and g.details]
     if failed_details:
         lines.append("")
         lines.append("### Failure Details")
@@ -472,12 +539,42 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=DEFAULT_MAX_GROWTH_PCT,
         help="Maximum single-release row growth percentage before failing sanity bound",
     )
+    parser.add_argument(
+        "--tables-dir",
+        type=Path,
+        default=None,
+        help="course-data's tables/ the database was built from, for the per-edition checks",
+    )
+    parser.add_argument(
+        "--published-tables-dir",
+        type=Path,
+        default=None,
+        help="course-data's tables/ at the commit the published release was built from",
+    )
+    parser.add_argument(
+        "--course-data-commit",
+        type=str,
+        default=None,
+        help="The course-data commit the database was built from, which acceptances name",
+    )
+    parser.add_argument(
+        "--accept-file",
+        type=Path,
+        default=None,
+        help="Failed gates a person accepted, per course-data commit "
+        "(default: config/accepted-data-changes.tsv in --repo)",
+    )
     parser.add_argument("--markdown-out", type=Path, default=None, help="Write Markdown scorecard")
     parser.add_argument("--json-out", type=Path, default=None, help="Write JSON summary")
     parser.add_argument(
         "--no-fail",
         action="store_true",
         help="Exit 0 even when gates fail (useful before posting PR comment)",
+    )
+    parser.add_argument(
+        "--require-baseline",
+        action="store_true",
+        help="Fail without --published-db, --tables-dir and --published-tables-dir, as a release must",
     )
     return parser.parse_args(argv)
 
@@ -501,6 +598,13 @@ def main(argv: list[str] | None = None) -> int:
         head_ref=args.head_ref,
         max_growth_pct=args.max_growth_pct,
         base_ref=args.base_ref,
+        tables_dir=args.tables_dir,
+        published_tables_dir=args.published_tables_dir,
+        acceptances=vet_catalog.read_acceptances(
+            args.accept_file or repo / "config" / "accepted-data-changes.tsv"
+        ),
+        course_data_commit=args.course_data_commit,
+        require_baseline=args.require_baseline,
     )
     markdown = render_markdown(report)
 

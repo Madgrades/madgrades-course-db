@@ -1,7 +1,8 @@
 name: Vet submodule PR
 
 # Verifies narrow submodule-only scope, runs tests, builds course-db.sqlite,
-# checks row counts and growth bounds against the latest published release,
+# checks row counts, growth bounds, the catalog and rank tables and each
+# course-data edition against the newest published release,
 # posts a Markdown scorecard on same-repo PRs, and enables auto-merge only
 # for the sync workflow's submodule-only PRs that pass every check. The sync
 # workflow dispatches it on its branch, since its PRs start no pull_request runs.
@@ -59,6 +60,8 @@ jobs:
           pub_args=()
           if [ -f "$RUNNER_TEMP/build/published/course-db.sqlite" ]; then
             pub_args=(--published-db "$RUNNER_TEMP/build/published/course-db.sqlite")
+            tables=$(scripts/published-tables.sh "$RUNNER_TEMP/build")
+            if [ -n "$tables" ]; then pub_args+=(--published-tables-dir "$tables"); fi
           fi
           python3 -I scripts/vet_db_pr.py \
             --repo . \
@@ -66,6 +69,8 @@ jobs:
             --head-ref HEAD \
             --db "$RUNNER_TEMP/build/course-db.sqlite" \
             "${pub_args[@]}" \
+            --tables-dir course-data/tables \
+            --course-data-commit "$(git -C course-data rev-parse HEAD)" \
             --markdown-out "$RUNNER_TEMP/scorecard.md" \
             --json-out "$RUNNER_TEMP/summary.json" \
             --no-fail

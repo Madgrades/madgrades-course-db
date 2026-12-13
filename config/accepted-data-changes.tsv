@@ -1,0 +1,6 @@
+# Data changes a person checked and accepted, which scripts/vet_db_pr.py would otherwise fail.
+# One per line, tab-separated: the course-data commit (at least 7 characters) the change comes
+# from, the gate's name exactly as the scorecard shows it, and why the change is right. An entry
+# applies to that course-data commit only, so it lapses once course-data moves on; delete it then.
+# Only the gates that judge how much the data changed can be accepted (ACCEPTABLE_GATES in
+# scripts/vet_catalog.py); accepting one accepts every problem it lists for that commit.
