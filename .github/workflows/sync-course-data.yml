@@ -1,11 +1,11 @@
 name: Sync course data
 
 # Checks whether Madgrades/madgrades-course-data main has moved past the pinned submodule commit.
-# When it has, bump the submodule, assign any new short codes, and open a pull request. The Vet
-# submodule PR workflow enables auto-merge on it, and the follow job starts the release once
+# When it has, it bumps the submodule, assigns any new short codes, and opens a pull request. The
+# Vet submodule PR workflow enables auto-merge on it, and the follow job starts the release once
 # GitHub merges it.
 #
-# course-data's notify-course-db workflow starts this whenever that main moves. The two-hourly
+# course-data's notify-course-db workflow starts this whenever course-data's main moves. The two-hourly
 # schedule is only a backstop, since GitHub fires it about once in 15 hours.
 #
 # The pull request is opened with the Actions token, so GitHub starts no workflows for it or for
