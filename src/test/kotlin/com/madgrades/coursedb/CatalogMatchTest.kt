@@ -68,6 +68,104 @@ class CatalogMatchTest {
     assertThat(match("E C E 561", "E C E" to 561, year = 2005).courseId).isEqualTo(oldMl.id)
   }
 
+  /** Whether the only course ever COMP SCI 550, taught as [offerings], is the catalog's. */
+  private fun matches550(
+    title: String,
+    lastTaught: Int?,
+    vararg offerings: Pair<Int, String>,
+    year: Int = 2026,
+  ): Boolean {
+    val course =
+      Courses.group(offerings.map { (term, t) -> Offering(term, 550, listOf("266"), t) }).single()
+    // Another course, so the data covers Spring 2026 and not Summer 2025.
+    val other = course(200, 1264 to listOf("266"))
+    val entry = CatalogEntry("550", listOf(GuideListing("COMP SCI", 550)), title, lastTaught)
+    val match =
+      CatalogMatcher(listOf(course, other), abbreviations)
+        .matchAll(listOf(entry), year)
+        .getValue("550")
+    if (match.courseId == null) assertThat(match.reason).contains("a new course under the number")
+    return match.courseId != null
+  }
+
+  @Test
+  fun `a new course under a number another course used matches none`() {
+    val society = 1024 to "Computers and Society"
+    assertThat(matches550("ALGORITHMIC GAME THEORY", null, society)).isFalse()
+    assertThat(matches550("ALGORITHMIC GAME THEORY", 1264, society)).isFalse()
+    // The catalog knows the course's own last term, so this is a new title for the same course.
+    assertThat(matches550("ETHICS OF COMPUTING", 1024, society)).isTrue()
+    // No last term, but the same course by its title.
+    assertThat(matches550("COMPUTERS & SOCIETY", null, society)).isTrue()
+    // Listed before the course was first taught.
+    assertThat(matches550("ETHICS OF COMPUTING", null, society, year = 2000)).isTrue()
+    // Taught in the catalog's own year, which it can't say yet.
+    assertThat(matches550("ETHICS OF COMPUTING", null, society, year = 2001)).isTrue()
+  }
+
+  @Test
+  fun `a later term no grade report covers asks less of the titles`() {
+    val history = 1244 to "The US Since 1945"
+    assertThat(matches550("THE UNITED STATES SINCE 1945", 1256, history)).isTrue()
+    assertThat(matches550("THE UNITED STATES SINCE 1945", 1264, history)).isFalse()
+    assertThat(matches550("OUTDOORS FOR ALL", 1256, history)).isFalse()
+  }
+
+  @Test
+  fun `a course scheduled again after a long break is the old one only by its title`() {
+    val biostats = 1114 to "Intro to Biostats for Pharmacy"
+    val scheduled = 1272 to ""
+    assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, biostats, scheduled)).isFalse()
+    assertThat(matches550("INTRODUCTION TO BIOSTATISTICS FOR PHARMACY", 1114, biostats, scheduled))
+      .isTrue()
+    assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, 1242 to "Biostatistics", scheduled))
+      .isFalse()
+    // A break of 2 years, as for a course taught every other year.
+    assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, 1252 to "Biostatistics", scheduled))
+      .isTrue()
+    // Taught all along, so a new title is a renaming.
+    val recent = 1244 to "Intro to Biostats for Pharmacy"
+    assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, recent, 1262 to "", scheduled))
+      .isTrue()
+  }
+
+  @Test
+  fun `leaving out a new course doesn't hand the old one to another entry`() {
+    val course =
+      Courses.group(listOf(Offering(1024, 550, listOf("266", "600"), "Computers and Society")))
+        .single()
+    val results =
+      CatalogMatcher(listOf(course), abbreviations, mapOf(course.id to Listing("266", 550)))
+        .matchAll(
+          listOf(
+            CatalogEntry("CS", listOf(GuideListing("COMP SCI", 550)), "GAME THEORY", null),
+            CatalogEntry("MATH", listOf(GuideListing("MATH", 550)), "COMPUTERS & SOCIETY", null),
+          ),
+          2026,
+        )
+    assertThat(results.getValue("CS").reason).contains("a new course under the number")
+    assertThat(results.getValue("MATH").reason).isEqualTo("CS has the course's main listing")
+  }
+
+  @Test
+  fun `a merged course's title under another listing doesn't count`() {
+    val course =
+      Courses.group(
+          listOf(
+            Offering(1014, 550, listOf("266"), "Computers and Society"),
+            Offering(1022, 550, listOf("266", "600"), ""),
+            Offering(1024, 550, listOf("600"), "Number Theory"),
+          )
+        )
+        .single()
+    val entry =
+      CatalogEntry("550", listOf(GuideListing("COMP SCI", 550)), "COMPUTERS & SOCIETY", null)
+    assertThat(
+        CatalogMatcher(listOf(course), abbreviations).matchAll(listOf(entry), 2026)["550"]?.courseId
+      )
+      .isEqualTo(course.id)
+  }
+
   @Test
   fun `listings naming different courses match none`() {
     val result = match("CHEM/E C E 561", "CHEM" to 561, "E C E" to 561, year = 2023)

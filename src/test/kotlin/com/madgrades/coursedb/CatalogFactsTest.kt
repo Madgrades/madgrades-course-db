@@ -66,7 +66,8 @@ class CatalogFactsTest {
           it.requisites,
           it.status,
           "No",
-          "",
+          // A term the catalog and the course agree on, so the made-up title doesn't matter.
+          "1002",
           "${it.page}",
           "2",
           "1. Learn",
