@@ -55,7 +55,7 @@ Each commit to main publishes the database as a release once it passes the relea
 The hand-edited files are in `config/`, as textproto with the schema in [`config.proto`](src/main/proto/madgrades/coursedb/config.proto). Everything else in the repo is code or data the build writes.
 
 - `short_codes.textproto` sets up how permanent numbers become short codes. It's set once: changing it would change published codes, which the build refuses.
-- `splits.textproto` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add one when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split. The vet workflow opens an issue for each update's likely ones; `python3 scripts/reused_numbers.py --db course-db.sqlite` lists every one in a database.
+- `splits.textproto` splits a reused course number into two courses: that subject and number's offerings from the given term on become a new course. Add one when a number's title changes to an unrelated course, with the reason, and run the report to see the effect. A rename of the same course isn't a split. The vet workflow opens an issue listing the titles each update changes, many of them renames; `python3 scripts/reused_numbers.py --db course-db.sqlite` lists every one in a database.
 - `course_synonyms.textproto` groups words search treats as the same in course titles and subject names, such as "ii", "2", "two" and "second". `nicknames.textproto` does the same for instructors' first names.
 
 ## Catalog

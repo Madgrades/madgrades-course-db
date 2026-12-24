@@ -32,7 +32,7 @@ class SplitsTest {
 
   @Test
   fun `the checked-in config parses`() {
-    assertThat(Splits.read(Path.of("config/splits.textproto"))).hasSize(86)
+    assertThat(Splits.read(Path.of("config/splits.textproto"))).hasSize(135)
     assertThat(Synonyms.read(Path.of("config/course_synonyms.textproto")).aliases("Calculus II"))
       .contains("second")
     assertThat(Synonyms.read(Path.of("config/nicknames.textproto")).aliases("JAMES SMITH"))

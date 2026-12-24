@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Warns when a retired course number comes back as what looks like another course.
+"""Warns when a course number changes to what looks like another course.
 
 A course is grouped by its subject and number, so a reused number joins two unrelated courses and
-mixes their grades until config/splits.textproto splits them. This finds a number that returns after
-three years or more with a title that has no word in common with any earlier one, where the earlier
-course has enough grades to change what its page shows. It compares the built database with the
-published one and reports only what is new.
+mixes their grades until config/splits.textproto splits them. This finds a number whose title changes
+to one that has no word in common with any earlier one, however short the gap, and any new title after
+five years or more, where the earlier course has enough grades to change what its page shows. It
+compares the built database with the published one and reports only what is new.
 
-It only warns: some returns are renames of the same course, which a person has to judge. It misses
-shorter gaps, and titles that are general ("Special Topics") or share a word.
+It only warns: many are renames of the same course, which a person has to judge, above all after a
+short gap. It misses a short gap's titles that are general ("Special Topics") or share a word.
 
 Python 3 stdlib only.
 """
@@ -23,7 +23,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-MIN_GAP_YEARS = 3
+# After this long a new title is worth a look even when it shares a word with the old one.
+LONG_GAP_YEARS = 5
 MIN_EARLIER_GRADES = 20
 SITE = "https://madgrades.com/courses/"
 
@@ -96,14 +97,15 @@ def find_reuses(conn: sqlite3.Connection) -> list[Reuse]:
     for course, by_term in titles.items():
         terms = sorted(by_term)
         for last, first in zip(terms, terms[1:]):
-            # Term codes count ten a year: 1172 to 1202 is fall 2016 to fall 2019.
-            if first - last < 10 * MIN_GAP_YEARS:
-                continue
             earlier = set().union(*(by_term[t] for t in terms if t <= last))
             later = set().union(*(by_term[t] for t in terms if t >= first))
-            if any(GENERAL_TITLE.search(t) for t in earlier | later):
+            if earlier & later:
                 continue
-            if any(related(a, b) for a in earlier for b in later):
+            # Term codes count ten a year: 1172 to 1222 is fall 2016 to fall 2021.
+            if first - last < 10 * LONG_GAP_YEARS and (
+                any(GENERAL_TITLE.search(t) for t in by_term[last] | by_term[first])
+                or any(related(a, b) for a in earlier for b in by_term[first])
+            ):
                 continue
             (grades,) = conn.execute(
                 "SELECT coalesce(sum(a_count + ab_count + b_count + bc_count + c_count + d_count + "
@@ -154,9 +156,10 @@ def render_markdown(reuses: list[Reuse]) -> str:
     lines = [
         "### Warning: course numbers that may be reused",
         "",
-        "Each number came back after at least three years with an unrelated title, so its page may mix",
-        "two courses' grades. If they are different courses, add a split to `config/splits.textproto`",
-        "(CONTRIBUTING.md, \"Config\"). If it's a rename, nothing is needed. This doesn't block the release.",
+        "Each number's title changed, either to an unrelated one or after at least five years, so its",
+        "page may mix two courses' grades. Many are renames, for which nothing is needed. If they are",
+        "different courses, add a split to `config/splits.textproto` (CONTRIBUTING.md, \"Config\").",
+        "This doesn't block the release.",
         "",
         "| Course | Until | Earlier title | Earlier grades | From | New title |",
         "| --- | --- | --- | ---: | --- | --- |",
