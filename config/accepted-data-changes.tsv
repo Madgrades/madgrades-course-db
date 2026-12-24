@@ -4,4 +4,4 @@
 # applies to that course-data commit only, so it lapses once course-data moves on; delete it then.
 # Only the gates that judge how much the data changed can be accepted (ACCEPTABLE_GATES in
 # scripts/vet_catalog.py); accepting one accepts every problem it lists for that commit.
-dff8928b4d05f433c373cd13ec2e509ee8cf408d	Per-edition catalog and rank coverage vs the release before	guide 2019-20.1 goes from 380 to 438 unresolved course references because the extractor now reads requisites it skipped; all 61 new ones are old codes the Guide prints, such as "E ASIAN 101 prior to Fall 2019"
+8fd1a2d2ccc2e86ff40bb2a244077e7dea9867d4	Per-edition catalog and rank coverage vs the release before	every guide edition reads 1.0 to 1.8 points fewer requisites in full because the extractor now leaves a text it can't group for certain unread instead of guessing; the Guide's words still show, and all 213 changed rows of guide 2026-27.2 were compared with the Guide
