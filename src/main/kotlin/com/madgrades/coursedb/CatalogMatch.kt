@@ -38,6 +38,9 @@ class CatalogMatcher(
 
   private val byId = courses.associateBy { it.id }
 
+  /** The terms any course was taught in. */
+  private val covered = courses.flatMap { c -> c.offerings.map { it.termCode } }.toSet()
+
   private fun codesOf(listing: GuideListing) = subjectCodes(listing.abbreviation)
 
   /** The subject codes an abbreviation names, by these rules, or null. */
@@ -54,8 +57,7 @@ class CatalogMatcher(
    * Matches [entry], from the catalog of the academic year starting in [year]. Each listing names
    * the course last taught under it by the end of that year, or else the first taught under it
    * after. Listings that name different courses match none; a listing naming none, such as a new
-   * cross-listing, leaves the decision to the others. An entry for a new course under a number
-   * another course used matches none (see [reusesNumber]).
+   * cross-listing, leaves the decision to the others.
    */
   fun match(entry: CatalogEntry, year: Int): CatalogMatch {
     val lastTerm = Periods.termCodes(year).last()
@@ -78,43 +80,59 @@ class CatalogMatcher(
       else named.add(course.key)
     }
     return when (named.size) {
-      1 ->
-        named.single().let { id ->
-          val old = byId.getValue(id)
-          if (reusesNumber(entry, old, lastTerm))
-            CatalogMatch(null, "a new course under the number of \"${titleBy(old, lastTerm)}\"")
-          else CatalogMatch(id)
-        }
+      1 -> CatalogMatch(named.single())
       0 -> CatalogMatch(null, missing.joinToString("; "))
       else -> CatalogMatch(null, "its listings name different courses")
     }
   }
 
   /**
-   * Whether [entry] is a new course under a number [course] was taught under: the catalog doesn't
-   * know of [course]'s terms, printing no last taught term or a later one than any by [lastTerm],
-   * and their titles don't resemble each other. COMP SCI 550 was Computers and Society until 2002;
-   * the catalog's Algorithmic Game Theory & Learning has never been taught. A course renamed while
-   * it's taught keeps its entry, since the catalog's last term is then the course's own.
+   * The title of the course [entry]'s number had before, if [entry], from the catalog of the
+   * academic year starting in [year], is a new course under it and not [course], or null. Its title
+   * and [course]'s latest one don't resemble each other, and either
+   * - [course] isn't taught that year, and the catalog doesn't know when it last was: it prints no
+   *   last taught term, or a later one. COMP SCI 550 was Computers and Society until 2002; the
+   *   catalog's Algorithmic Game Theory & Learning has never been taught. A course renamed since
+   *   keeps its entry, since the catalog's last term is then its own.
+   * - or that title was last used before a break of [LONG_BREAK] years or more, and what's taught
+   *   since has no title yet. STAT 441 was Introduction to Biostatistics until 2011; the one
+   *   scheduled for 2026 is Advanced Sports Analytics, and the page still shows the old one.
    */
-  private fun reusesNumber(entry: CatalogEntry, course: Course, lastTerm: Int): Boolean {
-    val last = course.offerings.map { it.termCode }.filter { it <= lastTerm }.maxOrNull()
-    if (last == null || entry.lastTaught != null && entry.lastTaught <= last) return false
-    val title = titleBy(course, lastTerm)
-    if (title.isEmpty() || entry.title.isEmpty()) return false
+  private fun oldTitle(entry: CatalogEntry, course: Course, year: Int): String? {
+    val listings =
+      entry.listings.flatMap { l -> codesOf(l).orEmpty().map { Listing(it, l.courseNumber) } }
+    val terms = Periods.termCodes(year)
+    val offerings =
+      course.offerings
+        .filter { o -> o.termCode <= terms.last() && o.listings.any { it in listings } }
+        .sortedBy { it.termCode }
+    val titled = offerings.lastOrNull { it.title.isNotEmpty() } ?: return null
+    if (entry.title.isEmpty() || Titles.abbreviates(titled.title, entry.title)) return null
+    val last = offerings.last().termCode
     // Closer than a full title has to be, so "Smr-Political Socialization" isn't "Seminar in
-    // Contemporary Political Theory".
-    return !Titles.abbreviates(title, entry.title) && !Titles.resembles(title, entry.title, 75)
+    // Contemporary Political Theory". A later term that no grade report covers, such as most
+    // summers, says less, since the course may have been taught in it.
+    val likeness =
+      when {
+        last >= terms.first() -> null
+        entry.lastTaught == null -> 75
+        entry.lastTaught <= last -> null
+        entry.lastTaught in covered -> 75
+        else -> 60
+      }
+    val unknown = likeness != null && !Titles.resembles(titled.title, entry.title, likeness)
+    val since = offerings.filter { it.termCode >= titled.termCode }.map { it.termCode / 10 }
+    val stale =
+      since.zipWithNext().any { (a, b) -> b - a >= LONG_BREAK } &&
+        !Titles.resembles(titled.title, entry.title, 75)
+    return if (unknown || stale) titled.title else null
   }
-
-  /** [course]'s latest title by [lastTerm], or empty. */
-  private fun titleBy(course: Course, lastTerm: Int): String =
-    course.offerings.lastOrNull { it.termCode <= lastTerm && it.title.isNotEmpty() }?.title ?: ""
 
   /**
    * Matches each of an edition's [entries], by code. Of entries matching the same course, the one
    * with its main listing keeps it, since a course has one catalog entry an edition; if none or
-   * several have it, all stay unmatched.
+   * several have it, all stay unmatched. An entry for a new course under a number another course
+   * used matches none (see [oldTitle]).
    */
   fun matchAll(entries: List<CatalogEntry>, year: Int): Map<String, CatalogMatch> {
     val matches = entries.associate { it.code to match(it, year) }
@@ -136,10 +154,13 @@ class CatalogMatcher(
     }
     return matches.mapValues { (code, match) ->
       val id = match.courseId ?: return@mapValues match
-      val codes = shared[id] ?: return@mapValues match
+      val codes = shared[id]
       val kept = keeper[id]
       when {
-        kept == code -> match
+        codes == null || kept == code ->
+          oldTitle(byCode.getValue(code), byId.getValue(id), year)?.let {
+            CatalogMatch(null, "a new course under the number of \"$it\"")
+          } ?: match
         kept != null -> CatalogMatch(null, "$kept has the course's main listing")
         else -> CatalogMatch(null, "${codes.sorted().joinToString(" and ")} match the same course")
       }
@@ -147,6 +168,9 @@ class CatalogMatcher(
   }
 
   companion object {
+    /** How many years apart two offerings are when the number may have changed courses between. */
+    private const val LONG_BREAK = 3
+
     /**
      * A matcher that also knows the subject abbreviations course-data lacks, such as a subject's
      * new name, learned from the catalogs' cross-listings: when all of an entry's listings but one
