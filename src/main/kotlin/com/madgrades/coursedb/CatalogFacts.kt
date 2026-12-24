@@ -20,6 +20,8 @@ data class CatalogCourse(
   val exclusions: String?,
   val page: Int? = null,
   val column: Int? = null,
+  /** The term the catalog says it was last taught, or null when it says none. */
+  val lastTaught: Int? = null,
 )
 
 /**
@@ -111,12 +113,15 @@ object CatalogFacts {
             requisite?.getValue("exclusions")?.ifEmpty { null },
             it["page"]?.toIntOrNull(),
             it["column"]?.toIntOrNull(),
+            it["last_taught_term"]?.toIntOrNull(),
           )
         }
       CatalogEdition(
         edition,
         courses,
-        courses.map { CatalogEntry(it.code, listings[it.code].orEmpty()) },
+        courses.map {
+          CatalogEntry(it.code, listings[it.code].orEmpty(), it.title, it.lastTaught)
+        },
         table("catalog_requisite_edge").map {
           CatalogEdge(it.getValue("code"), it.getValue("required_code"), it.getValue("kind"))
         },

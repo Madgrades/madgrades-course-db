@@ -143,17 +143,18 @@ object Titles {
   }
 
   /**
-   * Whether at least 60% of [short]'s words, leaving out small words, are in [full] in any order:
-   * spelled as [abbreviates] allows, or sharing their first 4 letters, or 3 for a word of up to 4.
+   * Whether at least [percent]% of [short]'s words, leaving out small words, are in [full] in any
+   * order: spelled as [abbreviates] allows, or sharing their first 4 letters, or 3 for a word of up
+   * to 4.
    */
-  fun resembles(short: String, full: String): Boolean {
+  fun resembles(short: String, full: String, percent: Int = 60): Boolean {
     val words = tokens(short).filter { it !in SMALL_WORDS }
     if (words.isEmpty()) return false
     val fullWords = tokens(full)
     val found = words.count { w ->
       fullWords.any { f -> shortens(w, f) || sharesStart(w, f) }
     }
-    return found * 5 >= words.size * 3
+    return found * 100 >= words.size * percent
   }
 
   /**
