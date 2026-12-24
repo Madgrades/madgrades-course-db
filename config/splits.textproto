@@ -233,12 +233,6 @@ splits {
   reason: "HISTORY 366: Medieval Monasticism until 2008; From Fascism to 1968 from 2019"
 }
 splits {
-  subject_code: "252"
-  course_number: 700
-  term_code: 1262
-  reason: "CS&D 700: Audiology for the Speech-Language Pathologist until 2003; Clinical Foundations for Speech-Language Pathology from 2025"
-}
-splits {
   subject_code: "448"
   course_number: 330
   term_code: 1254
@@ -435,12 +429,6 @@ splits {
   course_number: 339
   term_code: 1244
   reason: "POLI SCI 339: Southeast Asian International Relations until 2000; Non-Democracies from 2024"
-}
-splits {
-  subject_code: "228"
-  course_number: 460
-  term_code: 1262
-  reason: "CHICLA 460: Contemporary Chicano Novel until 2001; Black and Latinx Literature and Visual Culture from 2025"
 }
 splits {
   subject_code: "348"
