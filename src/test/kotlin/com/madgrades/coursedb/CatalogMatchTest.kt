@@ -118,10 +118,33 @@ class CatalogMatchTest {
     assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, biostats, scheduled)).isFalse()
     assertThat(matches550("INTRODUCTION TO BIOSTATISTICS FOR PHARMACY", 1114, biostats, scheduled))
       .isTrue()
+    assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, 1242 to "Biostatistics", scheduled))
+      .isFalse()
+    // A break of 2 years, as for a course taught every other year.
+    assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, 1252 to "Biostatistics", scheduled))
+      .isTrue()
     // Taught all along, so a new title is a renaming.
     val recent = 1244 to "Intro to Biostats for Pharmacy"
     assertThat(matches550("ADVANCED SPORTS ANALYTICS", null, recent, 1262 to "", scheduled))
       .isTrue()
+  }
+
+  @Test
+  fun `leaving out a new course doesn't hand the old one to another entry`() {
+    val course =
+      Courses.group(listOf(Offering(1024, 550, listOf("266", "600"), "Computers and Society")))
+        .single()
+    val results =
+      CatalogMatcher(listOf(course), abbreviations, mapOf(course.id to Listing("266", 550)))
+        .matchAll(
+          listOf(
+            CatalogEntry("CS", listOf(GuideListing("COMP SCI", 550)), "GAME THEORY", null),
+            CatalogEntry("MATH", listOf(GuideListing("MATH", 550)), "COMPUTERS & SOCIETY", null),
+          ),
+          2026,
+        )
+    assertThat(results.getValue("CS").reason).contains("a new course under the number")
+    assertThat(results.getValue("MATH").reason).isEqualTo("CS has the course's main listing")
   }
 
   @Test

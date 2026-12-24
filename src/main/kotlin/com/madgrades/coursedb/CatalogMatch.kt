@@ -110,8 +110,8 @@ class CatalogMatcher(
     if (entry.title.isEmpty() || Titles.abbreviates(titled.title, entry.title)) return null
     val last = offerings.last().termCode
     // Closer than a full title has to be, so "Smr-Political Socialization" isn't "Seminar in
-    // Contemporary Political Theory". A later term that no grade report covers, such as most
-    // summers, says less, since the course may have been taught in it.
+    // Contemporary Political Theory". A later term with no courses here, such as the summers of
+    // 2021 to 2025, says less, since the course may have been taught in it.
     val likeness =
       when {
         last >= terms.first() -> null

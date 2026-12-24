@@ -133,10 +133,10 @@ The build's report counts the courses and subjects that have them.
 
 Each Guide catalog entry is matched to the course last taught under its number by the edition's year. Sometimes that course is not the entry's: COMP SCI 550 was Computers and Society until 2002, and the Guide now lists a new COMP SCI 550, Algorithmic Game Theory & Learning, that has never been taught. An entry is left unmatched when the titles differ, the course's neither abbreviating the entry's nor sharing 75% of its words, and one of these holds:
 
-- The course isn't taught in the edition's year, and the Guide prints no last taught term, or a later one than any the course has. For a course renamed while it's taught, the Guide's last term is the course's own. A later term that no grade report covers, such as most summers, says less, so then 60% of the words are enough.
+- The course isn't taught in the edition's year, and the Guide prints no last taught term, or a later one than any the course has. For a course renamed while it's taught, the Guide's last term is the course's own. A later term this data has no courses for, such as the summers of 2021 to 2025, says less, so then 60% of the words are enough.
 - The course's title was last used before a break of 3 years or more, and it is scheduled again with no title yet: STAT 441, Introduction to Biostatistics until 2011, is Advanced Sports Analytics in Fall 2026. The page still shows the old course's title and grades.
 
-Without this, 79 courses showed another course's description, designations and requisites in the 2026-27 spring edition. `catalog-unmatched.csv` names the old course beside each entry left out.
+This leaves out 79 entries of the 2026-27 spring edition. About 17 of them may be the same course renamed, which gets its entry back once it has grades again. `catalog-unmatched.csv` names the old course beside each entry left out.
 
 ### Search
 
