@@ -5,8 +5,9 @@ name: Promote
 # hour, so marking a release the latest is what makes it live.
 #
 # Before that, the check job downloads the release as published and runs madgrades-verifier on it:
-# the CSV gates, the census against course-data's CSVs, and live canaries against api-v2 and
-# site-v2 booted in Docker from the images production runs now.
+# the CSV gates, the totals in the registrar's PDFs, a comparison of every grade row with
+# course-data's CSVs, and live canaries against api-v2 and site-v2 booted in Docker from the images
+# production runs now.
 #
 # release.yml starts this for each release it publishes. Run it by hand to try a release again
 # after a failure. Nothing here starts on a schedule, so a release rolled back stays rolled back.
@@ -78,6 +79,8 @@ jobs:
           persist-credentials: false
       - name: Install protoc for the verifier's build
         run: scripts/install-protoc.sh "$RUNNER_TEMP/protoc"
+      - name: Install the PDF tools the verifier runs
+        run: sudo apt-get update -q && sudo apt-get install -yq poppler-utils
       - name: Install the verifier's Rust toolchain
         working-directory: verifier
         run: rustup toolchain install
@@ -104,9 +107,13 @@ jobs:
         working-directory: verifier
         run: |
           status=0
+          # Only downloads the PDFs: the cache has the release already.
+          cargo xtask setup --grades-dir "$GITHUB_WORKSPACE/released/course-data/clean/grades" \
+            --cache-dir "$RUNNER_TEMP/cache" \
+            --pdf-commit "$(cat "$GITHUB_WORKSPACE/released/course-data/pdf-archive.rev")"
           cargo xtask verify --grades-dir "$GITHUB_WORKSPACE/released/course-data/clean/grades" \
             --cache-dir "$RUNNER_TEMP/cache" --api-image "$API_IMAGE" --site-image "$SITE_IMAGE" \
-            --require csv_gates --require sqlite_census --require site_canaries \
+            --require csv_gates --require pdf_grand_total --require sqlite_census --require site_canaries \
             --out-md "$RUNNER_TEMP/promote-report.md" --out-json "$RUNNER_TEMP/promote-report.json" \
             || status=$?
           if [ -f "$RUNNER_TEMP/promote-report.md" ]; then cat "$RUNNER_TEMP/promote-report.md" >> "$GITHUB_STEP_SUMMARY"; fi

@@ -94,6 +94,8 @@ jobs:
           persist-credentials: false
       - name: Install protoc for the verifier's build
         run: scripts/install-protoc.sh "$RUNNER_TEMP/protoc"
+      - name: Install the PDF tools the verifier runs
+        run: sudo apt-get update -q && sudo apt-get install -yq poppler-utils
       - name: Install the verifier's Rust toolchain
         working-directory: verifier
         run: rustup toolchain install
