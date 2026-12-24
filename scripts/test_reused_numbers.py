@@ -63,7 +63,7 @@ class ReusedNumbersTest(unittest.TestCase):
         self.assertEqual(self.reuses({1172: "Human Resource Mgmt", 1222: "Management of People"}), [])
 
     def test_a_short_gap_is_left_alone(self):
-        self.assertEqual(self.reuses({1172: "Eur Union:Politics", 1192: "Civil Military Paradox"}), [])
+        self.assertEqual(self.reuses({1172: "Eur Union:Politics", 1194: "Civil Military Paradox"}), [])
 
     def test_a_topics_number_is_left_alone(self):
         self.assertEqual(self.reuses({1172: "Special Topics", 1222: "Civil Military Paradox"}), [])

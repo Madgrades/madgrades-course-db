@@ -171,7 +171,8 @@ jobs:
         run: |
           title=$(cat "$RUNNER_TEMP/vet-db-scorecard/reused-numbers-title.txt")
           # The pull request can be vetted more than once.
-          if gh issue list --state all --limit 500 --json title --jq '.[].title' | grep -Fxq -- "$title"; then
+          reported=$(gh issue list --state all --limit 500 --json title --jq '.[].title')
+          if grep -Fxq -- "$title" <<<"$reported"; then
             echo "Already reported."
             exit 0
           fi

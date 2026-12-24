@@ -96,7 +96,8 @@ def find_reuses(conn: sqlite3.Connection) -> list[Reuse]:
     for course, by_term in titles.items():
         terms = sorted(by_term)
         for last, first in zip(terms, terms[1:]):
-            if term_year(first) - term_year(last) < MIN_GAP_YEARS:
+            # Term codes count ten a year: 1172 to 1202 is fall 2016 to fall 2019.
+            if first - last < 10 * MIN_GAP_YEARS:
                 continue
             earlier = set().union(*(by_term[t] for t in terms if t <= last))
             later = set().union(*(by_term[t] for t in terms if t >= first))
@@ -140,7 +141,7 @@ def issue_title(reuses: list[Reuse]) -> str:
     names = ", ".join(r.listing for r in reuses)
     if len(names) > 180:
         names = names[:180].rsplit(",", 1)[0] + " and more"
-    return f"Check whether these course numbers were reused: {names}"
+    return f"Check whether course numbers were reused ({len(reuses)}): {names}"
 
 
 def render_markdown(reuses: list[Reuse]) -> str:
