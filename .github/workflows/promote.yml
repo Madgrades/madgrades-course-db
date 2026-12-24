@@ -12,7 +12,7 @@ name: Promote
 # after a failure. Nothing here starts on a schedule, so a release rolled back stays rolled back.
 #
 # The check job runs the verifier's third-party crates and holds only a read token; the job that
-# can write runs only gh. From a branch other than main, only the check runs.
+# can write to releases runs only gh. From a branch other than main, only the check runs.
 on:
   workflow_dispatch:
     inputs:
@@ -35,6 +35,7 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      live: ${{ steps.release.outputs.live }}
     steps:
       - name: Find the release
         id: release
@@ -57,6 +58,7 @@ jobs:
           fi
           echo "Checking $TAG; ${live#* } is live."
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "live=${live#* }" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -128,9 +130,33 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
+          LIVE: ${{ needs.check.outputs.live }}
         run: |
+          # A rollback or another promotion since the check, or before a re-run of this job, wins.
           was=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$was" != "$LIVE" ]; then
+            echo "::error::$was is live now, not $LIVE as when $TAG was checked. Run this workflow again."
+            exit 1
+          fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
           echo "$TAG is the latest (was $was). Production serves it within the hour." \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo "To go back: gh release edit $was --repo $GITHUB_REPOSITORY --latest" >> "$GITHUB_STEP_SUMMARY"
+
+  # A bot starts these runs, so GitHub tells no one when one fails; an issue does.
+  failed:
+    name: Report a release that didn't go live
+    needs: [check, latest]
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag || inputs.tag }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --assignee thekeenant \
+            --title "Release ${TAG:-(unknown)} didn't go live" \
+            --body "The live site keeps the data it had. What failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Once it's fixed, run the Promote workflow with this tag."

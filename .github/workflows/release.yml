@@ -156,7 +156,8 @@ jobs:
   publish:
     name: Publish the release
     needs: gate
-    if: always() && needs.gate.result == 'success'
+    # From another branch, only the gates run: what's published goes live.
+    if: always() && needs.gate.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -2,3 +2,4 @@
 /target/
 course-history.sqlite
 catalog-unmatched.csv
+__pycache__/

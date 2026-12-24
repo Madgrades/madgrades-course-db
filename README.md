@@ -4,7 +4,7 @@ Builds the Madgrades database from [madgrades-course-data](https://github.com/Ma
 
 ## How new data arrives
 
-New course data reaches the Madgrades API with no one acting, and stops at a pull request whenever a check fails. In short: a push to course-data's `main` → a sync pull request here (auto-merge) → the release gates → publish → a check of the published release → the release is marked the latest, which puts it live.
+New course data reaches the Madgrades API with no one acting, and stops whenever a check fails. In short: a push to course-data's `main` → a sync pull request here (auto-merge) → the release gates → publish → a check of the published release → the release is marked the latest, which puts it live.
 
 Each step starts the next one directly. The schedules in these workflows are backstops only: GitHub fires scheduled workflows in this repository rarely and late, so nothing may depend on one running on time.
 
@@ -14,10 +14,10 @@ Step by step:
 2. Whenever course-data's `main` moves, its `notify-course-db.yml` starts [`sync-course-data.yml`](.github/workflows/sync-course-data.yml), which checks whether `main` moved past the pinned submodule; a two-hourly schedule backs this up, though GitHub fires it rarely. When it has, the workflow bumps the `course-data` submodule, builds the database, gives new courses and instructors their codes, and opens a pull request from `sync/course-data`. A build that would break an ID the last release published fails here, and no pull request opens.
 3. CI and [`vet-submodule-pr.yml`](.github/workflows/vet-submodule-pr.yml) run on it. The vet job checks that only the submodule changed and the code ledgers only gained rows, and compares the database with the last release (see [Release gates](#release-gates)). When everything passes, it enables auto-merge, and `main`'s branch rules make GitHub wait for every check.
 4. After the merge, the sync workflow starts [`release.yml`](.github/workflows/release.yml), which builds the database again and runs the release gates. If any fails, nothing is published. Otherwise it publishes a release, marked as not the latest, with the gates' reports attached. A schedule also releases any `main` commit still without one.
-5. The release workflow starts [`promote.yml`](.github/workflows/promote.yml), which downloads the release as published and runs madgrades-verifier on it again, against api-v2 and site-v2 booted from the images production runs at that moment. If it passes, the release is marked GitHub's latest. If it fails, the run fails, the release is left as it was, and the live site keeps its data.
+5. The release workflow starts [`promote.yml`](.github/workflows/promote.yml), which downloads the release as published and runs madgrades-verifier on it again, against api-v2 and site-v2 booted from the images production runs at that moment. If it passes, the release is marked GitHub's latest. If it fails, the live site keeps its data and the workflow opens an issue.
 6. Production's API follows the latest release. It checks every hour, downloads a new one, and swaps it in once it opens; until then it serves the one before.
 
-Rolling back is marking the release before as the latest again (`gh release edit db-... --latest`); the API follows within the hour. Only a newer release, or running `promote.yml` by hand, moves it forward after that.
+Rolling back is marking the release before as the latest again (`gh release edit db-... --latest`); the API follows within the hour. Every merge to `main` here publishes a newer release that goes live, so fix or revert what was wrong with the data before merging anything else.
 
 The jobs that build and check (Maven, the extractor's Docker image, the verifier's crates) hold only a read token. The jobs that publish or mark a release run no third-party code; the publish job checks the gate job's files by SHA-256 before uploading them. A release whose promotion failed goes live by running `promote.yml` again, or is replaced by the next release.
 
