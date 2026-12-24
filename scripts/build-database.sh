@@ -49,7 +49,7 @@ done
 published=()
 # Drafts, which a failed upload can leave, were never gated.
 previous=$(gh api "repos/Madgrades/madgrades-course-db/releases?per_page=20" \
-  --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""' 2>/dev/null || true)
+  --jq '[.[] | select((.draft or .prerelease) | not)] | max_by(.published_at).tag_name // ""' 2>/dev/null || true)
 if [[ -n $previous ]] && gh release download "$previous" --repo Madgrades/madgrades-course-db \
   --pattern course-db.sqlite.gz --dir "$out/published" 2>/dev/null; then
   gunzip "$out/published/course-db.sqlite.gz"
