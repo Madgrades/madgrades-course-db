@@ -76,3 +76,459 @@ splits {
   term_code: 1264
   reason: "E C E 763: Computers in Medicine until 2010; Trustworthy AI from 2026"
 }
+splits {
+  subject_code: "856"
+  course_number: 273
+  term_code: 1252
+  reason: "RELIG ST 273: Religion in History and Culture: East until 2013; God & Money from 2024"
+}
+splits {
+  subject_code: "778"
+  course_number: 338
+  term_code: 1222
+  reason: "POLI SCI 338: European Union: Politics and Political Economy until 2016; Civil-Military Paradox in the US from 2021"
+}
+splits {
+  subject_code: "778"
+  course_number: 362
+  term_code: 1244
+  reason: "POLI SCI 362: African International Relations until 2016; Athenian Democracy from 2024"
+}
+splits {
+  subject_code: "106"
+  course_number: 267
+  term_code: 1224
+  reason: "AFROAMER 267: Intro to Literature: 18th Century to the Harlem Renaissance until 2004; Artistic and Cultural Images of Black Women from 2022"
+}
+splits {
+  subject_code: "168"
+  course_number: 356
+  term_code: 1234
+  reason: "ART 356: Print Production Techniques until 2013; Coding for Graphic Design from 2023"
+}
+splits {
+  subject_code: "296"
+  course_number: 325
+  term_code: 1254
+  reason: "ECON 325: Public Utilities until 2011; Economics of Race from 2025"
+}
+splits {
+  subject_code: "551"
+  course_number: 248
+  term_code: 1252
+  reason: "LITTRANS 248: Vampire in Literature and Film until 2011; Italian National Identity from 2024"
+}
+splits {
+  subject_code: "912"
+  course_number: 222
+  term_code: 1244
+  reason: "SPANISH 222: Elementary Survey of Hispanic Literature to 1700 until 1999; Intro to Latinx Cultures from 2024"
+}
+splits {
+  subject_code: "512"
+  course_number: 450
+  term_code: 1202
+  reason: "JOURN 450: Advertising Copy and Layout until 2000; Advanced Sports Communication from 2019"
+}
+splits {
+  subject_code: "692"
+  course_number: 448
+  term_code: 1194
+  reason: "NURSING 448: Team Approach to Emergency Care until 2010; Leadership in Nursing from 2019"
+}
+splits {
+  subject_code: "120"
+  course_number: 340
+  term_code: 1234
+  reason: "LSC 340: Contemporary Communication Technologies and Social Effects until 2010; Correcting Misinformation in Science from 2023"
+}
+splits {
+  subject_code: "448"
+  course_number: 106
+  term_code: 1254
+  reason: "HISTORY 106: Invasions and Empires: Central Asia until 2004; Intro to African History from 2025"
+}
+splits {
+  subject_code: "252"
+  course_number: 712
+  term_code: 1152
+  reason: "CS&D 712: Dysphasia in Adults until 2006; Intro to Clinical Methods from 2014"
+}
+splits {
+  subject_code: "448"
+  course_number: 346
+  term_code: 1164
+  reason: "HISTORY 346: Political History of the Modern Olympics until 2002; Transgender History from 2016"
+}
+splits {
+  subject_code: "320"
+  course_number: 732
+  term_code: 1252
+  reason: "E C E 732: Advanced Digital Signal Processing until 2007; Dynamics of Controlled Systems from 2024"
+}
+splits {
+  subject_code: "238"
+  course_number: 300
+  term_code: 1084
+  reason: "OTM 300: Business Statistics until 1996; Operations Management from 2008"
+}
+splits {
+  subject_code: "108"
+  course_number: 336
+  term_code: 1264
+  reason: "A A E 336: Agricultural and Natural Resources Law until 2006; Economic Analysis with Spreadsheets from 2026"
+}
+splits {
+  subject_code: "942"
+  course_number: 200
+  term_code: 1186
+  reason: "THEATRE 200: Writing for Theatre and Performance until 2003; Acting Skills for Life from 2020"
+}
+splits {
+  subject_code: "632"
+  course_number: 914
+  term_code: 1244
+  reason: "MEDICINE 914: Therapeutics I: Chronic Disease until 2013; Data Analytics for Population Health from 2024"
+}
+splits {
+  subject_code: "856"
+  course_number: 236
+  term_code: 1194
+  reason: "RELIG ST 236: Genres of Western Religious Writing until 2000; Asia Enchanted from 2019"
+}
+splits {
+  subject_code: "896"
+  course_number: 627
+  term_code: 1224
+  reason: "SOC WORK 627: Affecting Change in Social Agencies until 2005; Sex Trafficking and Sex Trading from 2022"
+}
+splits {
+  subject_code: "416"
+  course_number: 300
+  term_code: 1252
+  reason: "GEOG 300: Population Migration and Diffusion until 2006; Weird Geographies from 2024"
+}
+splits {
+  subject_code: "231"
+  course_number: 711
+  term_code: 1214
+  reason: "GEN BUS 711: Ethics, Values and Sustainability until 2007; Financial Management of Healthcare Organizations from 2021"
+}
+splits {
+  subject_code: "236"
+  course_number: 724
+  term_code: 1244
+  reason: "M H R 724: Project Management until 2002; Growth Strategies from 2024"
+}
+splits {
+  subject_code: "896"
+  course_number: 623
+  term_code: 1252
+  reason: "SOC WORK 623: Social Work with the Family until 2003; Interpersonal Violence from 2024"
+}
+splits {
+  subject_code: "448"
+  course_number: 366
+  term_code: 1202
+  reason: "HISTORY 366: Medieval Monasticism until 2008; From Fascism to 1968 from 2019"
+}
+splits {
+  subject_code: "252"
+  course_number: 700
+  term_code: 1262
+  reason: "CS&D 700: Audiology for the Speech-Language Pathologist until 2003; Clinical Foundations for Speech-Language Pathology from 2025"
+}
+splits {
+  subject_code: "448"
+  course_number: 330
+  term_code: 1254
+  reason: "HISTORY 330: African and African American Historical Relations until 2007; History of Humanitarianism from 2025"
+}
+splits {
+  subject_code: "856"
+  course_number: 475
+  term_code: 1234
+  reason: "RELIG ST 475: Education and Jewish Civilization until 2006; Religion in Global Public Health from 2023"
+}
+splits {
+  subject_code: "612"
+  course_number: 441
+  term_code: 1254
+  reason: "M E 441: Rheology of Foods and Biomaterials until 2016; Kinematics, Dynamics and Control of Robotic Manipulators from 2025"
+}
+splits {
+  subject_code: "448"
+  course_number: 409
+  term_code: 1242
+  reason: "HISTORY 409: Central Europe 1648-1871 until 2002; Christianity in the Atlantic World from 2023"
+}
+splits {
+  subject_code: "856"
+  course_number: 340
+  term_code: 1214
+  reason: "RELIG ST 340: I-Ching: Book of Change until 2005; American Jewish Life of DNA from 2021"
+}
+splits {
+  subject_code: "970"
+  course_number: 525
+  term_code: 1164
+  reason: "ZOOLOGY 525: Animal Structural Design until 2002; Tropical Herpetology from 2016"
+}
+splits {
+  subject_code: "396"
+  course_number: 430
+  term_code: 1264
+  reason: "F&W ECOL 430: Agroforestry until 2008; Decision Methods for Natural Resource Managers from 2026"
+}
+splits {
+  subject_code: "810"
+  course_number: 662
+  term_code: 1136
+  reason: "POP HLTH 662: Intro to Health and Medical Systems until 2000; Intro to Social Marketing from 2016"
+}
+splits {
+  subject_code: "528"
+  course_number: 734
+  term_code: 1252
+  reason: "LAW 734: Marital Property until 2003; Trusts and Estates from 2024"
+}
+splits {
+  subject_code: "778"
+  course_number: 323
+  term_code: 1194
+  reason: "POLI SCI 323: Conduct of American Foreign Affairs until 1997; Islam and World Politics from 2019"
+}
+splits {
+  subject_code: "963"
+  course_number: 425
+  term_code: 1186
+  reason: "GEN&WS 425: Chicana and Latina Feminisms until 2008; Crime, Gender and Justice from 2018"
+}
+splits {
+  subject_code: "778"
+  course_number: 342
+  term_code: 1262
+  reason: "POLI SCI 342: Japan and the World Order until 2005; State-Building from 2025"
+}
+splits {
+  subject_code: "448"
+  course_number: 435
+  term_code: 1142
+  reason: "HISTORY 435: Politics and State in Medieval Islam until 1998; Colony, Nation and Minority: Puerto Rico from 2013"
+}
+splits {
+  subject_code: "448"
+  course_number: 306
+  term_code: 1162
+  reason: "HISTORY 306: The World of Alexander the Great until 2000; The US Since 1945 from 2015"
+}
+splits {
+  subject_code: "360"
+  course_number: 710
+  term_code: 1164
+  reason: "ENVIR ST 710: Field Investigations in Wetland Ecology until 2006; Challenges and Solutions in Business Sustainability from 2016"
+}
+splits {
+  subject_code: "963"
+  course_number: 464
+  term_code: 1152
+  reason: "GEN&WS 464: Goddesses and Feminine Powers until 2001; Asian American Women Writers from 2014"
+}
+splits {
+  subject_code: "238"
+  course_number: 700
+  term_code: 1064
+  reason: "OTM 700: Intermediate Business Statistics until 1996; Operations Management from 2006"
+}
+splits {
+  subject_code: "692"
+  course_number: 437
+  term_code: 1192
+  reason: "NURSING 437: Management and Leadership in Nursing until 2003; Social Justice in Local and Global Settings from 2018"
+}
+splits {
+  subject_code: "320"
+  course_number: 751
+  term_code: 1132
+  reason: "E C E 751: Algorithmic Logic Design until 2006; Embedded Computing Systems from 2012"
+}
+splits {
+  subject_code: "448"
+  course_number: 315
+  term_code: 1122
+  reason: "HISTORY 315: Music, Art and History in Multimedia until 1999; Gender, Race and Colonialism from 2011"
+}
+splits {
+  subject_code: "296"
+  course_number: 460
+  term_code: 1154
+  reason: "ECON 460: Race, Gender and Ethnicity in the Labor Market until 2003; Economic Forecasting from 2015"
+}
+splits {
+  subject_code: "963"
+  course_number: 472
+  term_code: 1264
+  reason: "GEN&WS 472: Women in Turkish Society until 2010; FoodThought from 2026"
+}
+splits {
+  subject_code: "240"
+  course_number: 521
+  term_code: 1262
+  reason: "CIV ENGR 521: Industrial Pollution Control until 2000; Membrane Science and Technology from 2025"
+}
+splits {
+  subject_code: "120"
+  course_number: 430
+  term_code: 1174
+  reason: "LSC 430: Consumer Investigative Reporting until 2005; Communicating Science with Narrative from 2017"
+}
+splits {
+  subject_code: "551"
+  course_number: 272
+  term_code: 1164
+  reason: "LITTRANS 272: Modern Indian Literature in Translation until 2002; French Pop Culture from 2016"
+}
+splits {
+  subject_code: "359"
+  course_number: 252
+  term_code: 1182
+  reason: "DS 252: Textile Science Laboratory until 1999; Design Leadership Symposium from 2017"
+}
+splits {
+  subject_code: "551"
+  course_number: 361
+  term_code: 1214
+  reason: "LITTRANS 361: Intro to Biblical Literature until 1998; Living at the End of Times from 2021"
+}
+splits {
+  subject_code: "238"
+  course_number: 701
+  term_code: 1224
+  reason: "OTM 701: Advanced Statistical Methods I until 1996; Product Management from 2022"
+}
+splits {
+  subject_code: "612"
+  course_number: 468
+  term_code: 1224
+  reason: "M E 468: Building Energy Management and Space Conditioning until 2001; Modeling and Simulation of Autonomous Vehicles from 2022"
+}
+splits {
+  subject_code: "272"
+  course_number: 702
+  term_code: 1172
+  reason: "CURRIC 702: Curriculum Development in the Desktop Computer Environment until 1999; Sociocultural Theory from 2016"
+}
+splits {
+  subject_code: "448"
+  course_number: 335
+  term_code: 1124
+  reason: "HISTORY 335: The Catholic Reformation until 1997; Korean History, 1945 to Present from 2012"
+}
+splits {
+  subject_code: "180"
+  course_number: 373
+  term_code: 1202
+  reason: "ART HIST 373: Indian Art until 1996; Great Cities of Islam from 2019"
+}
+splits {
+  subject_code: "778"
+  course_number: 339
+  term_code: 1244
+  reason: "POLI SCI 339: Southeast Asian International Relations until 2000; Non-Democracies from 2024"
+}
+splits {
+  subject_code: "228"
+  course_number: 460
+  term_code: 1262
+  reason: "CHICLA 460: Contemporary Chicano Novel until 2001; Black and Latinx Literature and Visual Culture from 2025"
+}
+splits {
+  subject_code: "348"
+  course_number: 621
+  term_code: 1232
+  reason: "E P D 621: Engine Design I until 2007; Batteries for xEVs from 2022"
+}
+splits {
+  subject_code: "900"
+  course_number: 631
+  term_code: 1254
+  reason: "SOC 631: Social Psychology of Organizations until 1997; Applied Qualitative Methods from 2025"
+}
+splits {
+  subject_code: "416"
+  course_number: 371
+  term_code: 1152
+  reason: "GEOG 371: History of Cartography until 2000; Intro to Environmental Remote Sensing from 2014"
+}
+splits {
+  subject_code: "315"
+  course_number: 745
+  term_code: 1146
+  reason: "ED PSYCH 745: Advanced Assessment Techniques until 2003; Design and Management of Learning Environments from 2023"
+}
+splits {
+  subject_code: "520"
+  course_number: 264
+  term_code: 1144
+  reason: "LAND ARC 264: Landscape Plants II until 2000; Dimensions of Material Culture from 2014"
+}
+splits {
+  subject_code: "872"
+  course_number: 428
+  term_code: 1174
+  reason: "SCAND ST 428: 20th Century Scandinavian Drama and Film until 2001; Memory and Literature from 2017"
+}
+splits {
+  subject_code: "228"
+  course_number: 310
+  term_code: 1264
+  reason: "CHICLA 310: US-Mexico Relations until 2003; Latine Students in Higher Education from 2026"
+}
+splits {
+  subject_code: "355"
+  course_number: 570
+  term_code: 1234
+  reason: "ENTOM 570: Principles of Insect Pest Suppression until 2002; Systems Thinking in Global Health from 2023"
+}
+splits {
+  subject_code: "448"
+  course_number: 321
+  term_code: 1174
+  reason: "HISTORY 321: Economic Life in Medieval Europe until 2003; Afro-American History Since 1900 from 2017"
+}
+splits {
+  subject_code: "305"
+  course_number: 780
+  term_code: 1162
+  reason: "ELPA 780: Administration of Community Education until 2000; Teacher Leadership from 2015"
+}
+splits {
+  subject_code: "932"
+  course_number: 611
+  term_code: 1242
+  reason: "STAT 611: Sample Survey Theory and Method until 2001; Statistical Models for Data Science from 2023"
+}
+splits {
+  subject_code: "266"
+  course_number: 774
+  term_code: 1254
+  reason: "COMP SCI 774: Problems in Computational Linguistics until 2001; Data Exploration, Cleaning and Integration from 2025"
+}
+splits {
+  subject_code: "272"
+  course_number: 346
+  term_code: 1264
+  reason: "CURRIC 346: Teaching of French until 2005; Reading Instruction in Elementary Education from 2026"
+}
+splits {
+  subject_code: "224"
+  course_number: 725
+  term_code: 1232
+  reason: "CHEM 725: Structural Theory and Fluid Dynamics until 2006; Separations in Chemical Analysis from 2022"
+}
+splits {
+  subject_code: "240"
+  course_number: 495
+  term_code: 1234
+  reason: "CIV ENGR 495: Civil and Environmental Engineering Modeling Techniques until 1997; Sustainable Building and Materials from 2023"
+}
