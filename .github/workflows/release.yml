@@ -3,9 +3,8 @@ name: Release
 # Builds course-db.sqlite from the pinned course-data and publishes it as a release when main
 # changes. The build fails if an ID the last release published would stop working, and nothing is
 # published unless the release gates pass (scripts/release-gate.sh). A release is published as
-# not the latest, with the gates' reports attached, and a PR pins it on the beta in
-# Madgrades/dockerfiles; promote.yml moves it to production and marks it the latest
-# (README.md, "How new data arrives" and "Release gates").
+# not the latest, with the gates' reports attached; promote.yml checks it again as published and
+# marks it the latest, which puts it live (README.md, "How new data arrives" and "Release gates").
 #
 # The build and the gates run third-party code (Maven, Docker images, the verifier's crates) in a
 # job whose token can only read; the publish job runs none and checks the gate job's files by
@@ -13,8 +12,7 @@ name: Release
 # names, which a PR bumps.
 #
 # A merge the Actions token's auto-merge makes starts no push run, so the sync workflow dispatches
-# this one after its merges, and the schedule catches any main commit still without a release, and
-# pins a release whose beta pin failed.
+# this one after its merges, and the schedule catches any main commit still without a release.
 on:
   push:
     branches: [main]
@@ -87,7 +85,7 @@ jobs:
             --archive "$RUNNER_TEMP/build/archive" --archive-commit "$(cat course-data/pdf-archive.rev)" \
             -o "$RUNNER_TEMP/build/course-db-fixture.sqlite"
       # The gates: the database checks against the previous release, and madgrades-verifier
-      # against api-v2 and site-v2 booted from the images the beta pins.
+      # against api-v2 and site-v2 booted from the images production runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Madgrades/madgrades-verifier
@@ -104,24 +102,11 @@ jobs:
         with:
           workspaces: verifier
           shared-key: verifier
-      - name: Find the images the beta pins
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Find the images production runs
         run: |
-          compose=$(gh api -H "Accept: application/vnd.github.raw" \
-            repos/Madgrades/dockerfiles/contents/compose.beta.yml)
-          pin() {
-            image=$(grep -oE "ghcr\.io/madgrades/$1:sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}" <<<"$compose")
-            if [ -z "$image" ] || [ "$(wc -l <<<"$image")" != 1 ]; then
-              echo "::error::No single $1 pin in compose.beta.yml." >&2
-              exit 1
-            fi
-            echo "$image"
-          }
-          api=$(pin api-v2)
-          site=$(pin site-v2)
-          echo "API_IMAGE=$api" >> "$GITHUB_ENV"
-          echo "SITE_IMAGE=$site" >> "$GITHUB_ENV"
+          images=$(scripts/production-images.sh)
+          echo "$images"
+          echo "$images" >> "$GITHUB_ENV"
       - name: Run the release gates
         run: |
           status=0
@@ -171,7 +156,8 @@ jobs:
   publish:
     name: Publish the release
     needs: gate
-    if: always() && needs.gate.result == 'success'
+    # From another branch, only the gates run: what's published goes live.
+    if: always() && needs.gate.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -216,96 +202,16 @@ jobs:
             verify-report.md verify-report.json
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-  # The madgrades-automator app's token: a PR it opens runs dockerfiles' checks and can auto-merge,
-  # which one opened with this workflow's token would not. It also runs for a commit that already
-  # has a release, so a failed pin is tried again; pin-course-db does nothing when the pin is
-  # there or newer.
-  pin-beta:
-    name: Pin the release on the beta
-    needs: [released, publish]
-    if: >-
-      always() &&
-      (needs.publish.result == 'success' ||
-        (needs.publish.result == 'skipped' && needs.released.outputs.tag != ''))
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    concurrency:
-      group: pin-course-db-beta
-      cancel-in-progress: false
-    outputs:
-      gated: ${{ steps.gated.outputs.gated }}
-    env:
-      TAG: ${{ needs.publish.outputs.tag || needs.released.outputs.tag }}
-    steps:
-      - name: Check the release was gated
-        id: gated
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # Assigned first, so a failed request fails the job rather than reading as ungated.
-          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          if grep -qx verify-report.json <<<"$assets"; then
-            echo "gated=true" >> "$GITHUB_OUTPUT"
-          else
-            # Releases from before the gates; only a gated release is pinned.
-            echo "$TAG wasn't gated; leaving the beta's pin."
-            echo "gated=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Get a token for Madgrades/dockerfiles
-        id: token
-        if: steps.gated.outputs.gated == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.MADGRADES_AUTOMATOR_APP_ID }}
-          private-key: ${{ secrets.MADGRADES_AUTOMATOR_PRIVATE_KEY }}
-          owner: Madgrades
-          repositories: dockerfiles
-          permission-contents: write
-          permission-pull-requests: write
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.gated.outputs.gated == 'true'
-        with:
-          repository: Madgrades/dockerfiles
-          path: dockerfiles
-          persist-credentials: false
-      # The token reaches git only through gh's credential helper, in this step.
-      - name: Open the pin PR with auto-merge
-        if: steps.gated.outputs.gated == 'true'
-        working-directory: dockerfiles
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-          RELEASES_TOKEN: ${{ github.token }}
-        run: |
-          gh auth setup-git
-          scripts/pin-course-db "$TAG" beta
-
-  # GitHub's schedule fires promote.yml rarely in this repo, so this run starts it once the beta's
-  # pin is on dockerfiles' main; a promote run that finds the release still soaking waits and
-  # starts the next. A pin that doesn't merge, such as one a person closed, still starts it, which
-  # does nothing.
   promote:
     name: Start the promotion
-    needs: [released, publish, pin-beta]
-    if: always() && needs.pin-beta.result == 'success' && needs.pin-beta.outputs.gated == 'true'
+    needs: publish
+    if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
     permissions:
       actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ needs.publish.outputs.tag || needs.released.outputs.tag }}
     steps:
-      - run: |
-          for _ in $(seq 40); do
-            # A failed read just waits for the next try.
-            compose=$(gh api -H "Accept: application/vnd.github.raw" \
-              repos/Madgrades/dockerfiles/contents/compose.beta.yml) || compose=""
-            if grep -qE "^ *MADGRADES_COURSE_DB_RELEASE: $TAG\$" <<<"$compose"; then
-              echo "The beta pins $TAG on dockerfiles' main."
-              break
-            fi
-            sleep 30
-          done
-          gh workflow run promote.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.publish.outputs.tag }}
+        run: gh workflow run promote.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
