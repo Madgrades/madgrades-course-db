@@ -69,6 +69,27 @@ class CatalogMatchTest {
   }
 
   @Test
+  fun `a new course under a number another course used matches none`() {
+    val society =
+      Courses.group(listOf(Offering(1024, 550, listOf("266"), "Computers and Society"))).single()
+    val matcher = CatalogMatcher(listOf(society), abbreviations)
+    fun match(title: String, lastTaught: Int?, year: Int = 2026) =
+      matcher.match(
+        CatalogEntry("COMP SCI 550", listOf(GuideListing("COMP SCI", 550)), title, lastTaught),
+        year,
+      )
+    assertThat(match("ALGORITHMIC GAME THEORY & LEARNING", null))
+      .isEqualTo(CatalogMatch(null, "a new course under the number of \"Computers and Society\""))
+    assertThat(match("ALGORITHMIC GAME THEORY & LEARNING", 1264).courseId).isNull()
+    // The catalog knows the course's own last term, so this is a new title for the same course.
+    assertThat(match("ETHICS OF COMPUTING", 1024).courseId).isEqualTo(society.id)
+    // No last term, but the same course by its title.
+    assertThat(match("COMPUTERS & SOCIETY", null).courseId).isEqualTo(society.id)
+    // Listed before the course was first taught.
+    assertThat(match("ETHICS OF COMPUTING", null, year = 2000).courseId).isEqualTo(society.id)
+  }
+
+  @Test
   fun `listings naming different courses match none`() {
     val result = match("CHEM/E C E 561", "CHEM" to 561, "E C E" to 561, year = 2023)
     assertThat(result.courseId).isNull()
