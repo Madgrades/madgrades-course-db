@@ -4,7 +4,7 @@
 # 1. scripts/vet_db_pr.py against the previous release: core and catalog table counts, requisites
 #    read in full, designation categories, and each course-data edition against the tables the
 #    previous release was built from.
-# 2. madgrades-verifier: CSV gates, each term against the totals in its registrar PDF, a
+# 2. madgrades-verifier: CSV gates, each term's grade count against its registrar PDF, a
 #    comparison of every grade row with course-data's CSVs, and live canaries against api-v2 and
 #    site-v2 booted in Docker from API_IMAGE and SITE_IMAGE, serving this database. Every one of
 #    those stages must pass; its sampled PDF audit is off and the report says so.
@@ -14,8 +14,8 @@
 # OUT is scripts/build-database.sh's output folder: OUT/course-db.sqlite, and the previous release
 # in OUT/published/. VERIFIER is a madgrades-verifier checkout. Runs from this repo's root with
 # course-data checked out. Writes the reports to OUT/gate/ and exits nonzero if any gate failed,
-# after running them all, so both reports are complete. Needs Docker, Rust, git, Python 3
-# and poppler-utils.
+# after running them all. Without the registrar's PDFs the verifier can't run and leaves no report.
+# Needs Docker, Rust, git, Python 3 and poppler-utils.
 set -euo pipefail
 
 out=$(realpath "$1") verifier=$(realpath "$2") api_image=$3 site_image=$4
@@ -47,11 +47,9 @@ mkdir -p "$cache/course-data/course-db"
 ln "$db" "$cache/course-data/course-db/${RELEASE_TAG:-candidate}.sqlite" 2>/dev/null \
   || cp "$db" "$cache/course-data/course-db/${RELEASE_TAG:-candidate}.sqlite"
 (
+  scripts/fetch-verifier-pdfs.sh "$verifier" course-data "$cache" || exit 1
   cd "$verifier"
-  # Only downloads the PDFs: the cache has a database already.
-  cargo xtask setup --grades-dir "$OLDPWD/course-data/clean/grades" --cache-dir "$cache" \
-    --pdf-commit "$(cat "$OLDPWD/course-data/pdf-archive.rev")" &&
-    cargo xtask verify --grades-dir "$OLDPWD/course-data/clean/grades" --cache-dir "$cache" \
+  cargo xtask verify --grades-dir "$OLDPWD/course-data/clean/grades" --cache-dir "$cache" \
     --api-image "$api_image" --site-image "$site_image" \
     --require csv_gates --require pdf_grand_total --require sqlite_census --require site_canaries \
     --out-md "$gate/verify-report.md" --out-json "$gate/verify-report.json"

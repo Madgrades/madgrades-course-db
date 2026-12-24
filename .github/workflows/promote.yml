@@ -103,14 +103,12 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern course-db.sqlite.gz --dir "$dir"
           gunzip -c "$dir/course-db.sqlite.gz" > "$dir/$TAG.sqlite"
           rm "$dir/course-db.sqlite.gz"
+      - name: Download the registrar's PDFs
+        run: scripts/fetch-verifier-pdfs.sh verifier released/course-data "$RUNNER_TEMP/cache"
       - name: Verify the release
         working-directory: verifier
         run: |
           status=0
-          # Only downloads the PDFs: the cache has the release already.
-          cargo xtask setup --grades-dir "$GITHUB_WORKSPACE/released/course-data/clean/grades" \
-            --cache-dir "$RUNNER_TEMP/cache" \
-            --pdf-commit "$(cat "$GITHUB_WORKSPACE/released/course-data/pdf-archive.rev")"
           cargo xtask verify --grades-dir "$GITHUB_WORKSPACE/released/course-data/clean/grades" \
             --cache-dir "$RUNNER_TEMP/cache" --api-image "$API_IMAGE" --site-image "$SITE_IMAGE" \
             --require csv_gates --require pdf_grand_total --require sqlite_census --require site_canaries \
