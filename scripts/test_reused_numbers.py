@@ -59,14 +59,22 @@ class ReusedNumbersTest(unittest.TestCase):
     def test_a_term_without_a_title_does_not_shorten_the_gap(self):
         self.assertTrue(self.reuses({1172: "Eur Union:Politics", 1204: "", 1222: "Civil Military Paradox"}))
 
-    def test_a_shared_or_abbreviated_word_is_the_same_course(self):
-        self.assertEqual(self.reuses({1172: "Human Resource Mgmt", 1222: "Management of People"}), [])
+    def test_an_unrelated_title_the_next_year_is_found(self):
+        self.assertTrue(self.reuses({1172: "Eur Union:Politics", 1182: "Civil Military Paradox"}))
 
-    def test_a_short_gap_is_left_alone(self):
-        self.assertEqual(self.reuses({1172: "Eur Union:Politics", 1194: "Civil Military Paradox"}), [])
+    def test_a_shared_or_abbreviated_word_is_the_same_course(self):
+        self.assertEqual(self.reuses({1172: "Human Resource Mgmt", 1212: "Management of People"}), [])
 
     def test_a_topics_number_is_left_alone(self):
-        self.assertEqual(self.reuses({1172: "Special Topics", 1222: "Civil Military Paradox"}), [])
+        self.assertEqual(self.reuses({1172: "Special Topics", 1212: "Civil Military Paradox"}), [])
+
+    def test_any_new_title_after_five_years_is_found(self):
+        self.assertTrue(self.reuses({1172: "Hist of Central Asia", 1222: "Hist of East Asia"}))
+        self.assertTrue(self.reuses({1172: "Topics in French", 1222: "Hist of East Asia"}))
+
+    def test_a_title_that_comes_back_is_the_same_course(self):
+        titles = {1172: "Eur Union:Politics", 1182: "Civil Military Paradox", 1192: "Eur Union:Politics"}
+        self.assertEqual(self.reuses(titles), [])
 
     def test_a_course_with_few_earlier_grades_is_left_alone(self):
         self.assertEqual(self.reuses({1172: "Eur Union:Politics", 1222: "Civil Military Paradox"}, 19), [])
