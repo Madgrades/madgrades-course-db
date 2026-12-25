@@ -33,6 +33,22 @@ class TitlesTest {
 
   @Test
   fun `reads an apostrophe inside a word as part of it, and plurals as shortening singulars`() {
+    assertThat(
+        Titles.abbreviates(
+          "European Arch:19th Century",
+          "European Architecture: The Nineteenth Century",
+        )
+      )
+      .isTrue()
+    // The report runs words together, the catalog writes a name.
+    assertThat(
+        Titles.abbreviates("InterSocPsych-Group", "Intermediate Social Psychology: Group Processes")
+      )
+      .isTrue()
+    assertThat(
+        Titles.abbreviates("IP Simulation Immersion", "InterProfessional Simulation Immersion")
+      )
+      .isTrue()
     assertThat(Titles.abbreviates("Finc'l Life Skills", "Financial Life Skills")).isTrue()
     assertThat(
         Titles.abbreviates(

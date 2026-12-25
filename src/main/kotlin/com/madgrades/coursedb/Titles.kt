@@ -134,7 +134,7 @@ object Titles {
   fun abbreviates(short: String, full: String): Boolean {
     val fullWords = tokens(full)
     var j = 0
-    for (word in tokens(short)) {
+    for (word in shortTokens(short)) {
       while (j < fullWords.size && !shortens(word, fullWords[j])) j++
       if (j == fullWords.size) return false
       j++
@@ -148,7 +148,7 @@ object Titles {
    * to 4.
    */
   fun resembles(short: String, full: String, percent: Int = 60): Boolean {
-    val words = tokens(short).filter { it !in SMALL_WORDS }
+    val words = shortTokens(short).filter { it !in SMALL_WORDS }
     if (words.isEmpty()) return false
     val fullWords = tokens(full)
     val found = words.count { w ->
@@ -156,6 +156,10 @@ object Titles {
     }
     return found * 100 >= words.size * percent
   }
+
+  /** Whether [full] only drops words of [short], such as "Physical Agents in Rehab"'s last. */
+  fun dropsWords(short: String, full: String): Boolean =
+    tokens(full).count { it !in SMALL_WORDS } >= 2 && abbreviates(full, short)
 
   /**
    * A subject's display name: the Guide's name for its abbreviation, else the old extractor's for
@@ -182,6 +186,18 @@ object Titles {
         listOf("6", "vi", "6th", "sixth", "six"),
         listOf("7", "vii", "7th", "seventh", "seven"),
         listOf("8", "viii", "8th", "eighth", "eight"),
+        listOf("9", "ix", "9th", "ninth", "nine"),
+        listOf("10", "10th", "tenth", "ten"),
+        listOf("11", "11th", "eleventh", "eleven"),
+        listOf("12", "12th", "twelfth", "twelve"),
+        listOf("13", "13th", "thirteenth", "thirteen"),
+        listOf("14", "14th", "fourteenth", "fourteen"),
+        listOf("15", "15th", "fifteenth", "fifteen"),
+        listOf("16", "16th", "sixteenth", "sixteen"),
+        listOf("17", "17th", "seventeenth", "seventeen"),
+        listOf("18", "18th", "eighteenth", "eighteen"),
+        listOf("19", "19th", "nineteenth", "nineteen"),
+        listOf("20", "20th", "twentieth", "twenty"),
       )
       .flatMap { group -> group.map { it to group.first() } }
       .toMap()
@@ -192,6 +208,11 @@ object Titles {
    */
   private fun tokens(text: String) =
     words(text.replace("&", " and ").replace(APOSTROPHES, "")).map { NUMBERS[it] ?: it }
+
+  /** A report title's words, reading words it runs together, "BusAnalytics", as two. */
+  private fun shortTokens(text: String) = tokens(text.replace(JOINED_WORDS, " "))
+
+  private val JOINED_WORDS = Regex("(?<=\\p{Ll}{2})(?=\\p{Lu}\\p{Ll}{2})")
 
   private val APOSTROPHES = Regex("(?<=\\p{L})['\u2019](?=\\p{L})")
 

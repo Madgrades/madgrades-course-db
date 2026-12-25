@@ -130,6 +130,27 @@ class CatalogMatchTest {
   }
 
   @Test
+  fun `a title shortened, or with a word dropped, is the same course's`() {
+    val scheduled = 1272 to ""
+    fun same(old: String, now: String) = matches550(now, null, 1192 to old, scheduled)
+    assertThat(
+        same("Stats and Progrmg-BusAnalytics", "STATISTICS AND PROGRAMMING FOR BUSINESS ANALYTICS")
+      )
+      .isTrue()
+    assertThat(
+        same(
+          "Lit of 18th & 19th Century",
+          "LITERATURE OF THE EIGHTEENTH AND NINETEENTH CENTURIES",
+        )
+      )
+      .isTrue()
+    assertThat(same("Physical Agents in Rehab", "PHYSICAL AGENTS")).isTrue()
+    // One word says too little.
+    assertThat(same("Seminar in Organic Agriculture", "SEMINAR")).isFalse()
+    assertThat(same("Physical Agents in Rehab", "PHYSICAL THERAPY")).isFalse()
+  }
+
+  @Test
   fun `leaving out a new course doesn't hand the old one to another entry`() {
     val course =
       Courses.group(listOf(Offering(1024, 550, listOf("266", "600"), "Computers and Society")))
