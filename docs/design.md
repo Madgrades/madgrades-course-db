@@ -117,8 +117,8 @@ The grade reports shorten course titles to fit a column ("Calc--Functns of Varia
 
 `courses.full_title` comes from two snapshots: the Guide's course index of December 2026, which has every current course's title in capitals, and the AEFIS export of April 2018, which has one proper-case title per subject code and number. A course's candidates are each snapshot's titles for its listings, and each fits the course's current report title in one of three ways, best first:
 
-1. Spelled out: the same words, with "&" as "and" and numbers as digits ("II", "2nd" and "Second" are 2).
-2. Abbreviated: each word of the report title, in order, is a word of the candidate with the same first letter and its letters in order, or the same number, and the candidate may have words the title drops. An apostrophe inside a word doesn't split it ("Finc'l" is "Financial") and a plural shortens a singular ("Ntwrks" for "Network").
+1. Spelled out: the same words, with "&" as "and" and numbers as digits ("II", "2nd" and "Second" are 2, "19th" and "Nineteenth" 19).
+2. Abbreviated: each word of the report title, in order, is a word of the candidate with the same first letter and its letters in order, or the same number, and the candidate may have words the title drops. An apostrophe inside a word doesn't split it ("Finc'l" is "Financial"), words the report runs together can count apart ("BusAnalytics"), and a plural shortens a singular ("Ntwrks" for "Network").
 3. Resembled: at least 60% of the title's words share their start with one of the candidate's words, for report titles that shorten past that ("Neural Base Comm") or reorder words. Only for a course that had its current title around the snapshot (fall 2016 to fall 2018 for AEFIS, fall 2023 to spring 2027 for the Guide), which keeps out a title from before a rename (CHEM 343 was Introductory Organic Chemistry and is now Organic Chemistry I) and from another course that reused the number.
 
 The best fit wins, the Guide's when both snapshots fit as well, since it has the current name. When a cross-listed course's listings give several candidates that fit equally, there's no full title. A course the reports never titled takes its listings' one title if it was offered around the snapshot.
@@ -131,12 +131,12 @@ The build's report counts the courses and subjects that have them.
 
 ### Catalog entries and reused numbers
 
-Each Guide catalog entry is matched to the course last taught under its number by the edition's year. Sometimes that course is not the entry's: COMP SCI 550 was Computers and Society until 2002, and the Guide now lists a new COMP SCI 550, Algorithmic Game Theory & Learning, that has never been taught. An entry is left unmatched when the titles differ, the course's neither abbreviating the entry's nor sharing 75% of its words, and one of these holds:
+Each Guide catalog entry is matched to the course last taught under its number by the edition's year. Sometimes that course is not the entry's: COMP SCI 550 was Computers and Society until 2002, and the Guide now lists a new COMP SCI 550, Algorithmic Game Theory & Learning, that has never been taught. An entry is left unmatched when the titles differ, the course's neither abbreviating the entry's nor sharing 75% of its words, nor the entry's only dropping some of its words ("Physical Agents" for "Physical Agents in Rehab"), and one of these holds:
 
 - The course isn't taught in the edition's year, and the Guide prints no last taught term, or a later one than any the course has. For a course renamed while it's taught, the Guide's last term is the course's own. A later term this data has no courses for, such as the summers of 2021 to 2025, says less, so then 60% of the words are enough.
 - The course's title was last used before a break of 3 years or more, and it is scheduled again with no title yet: STAT 441, Introduction to Biostatistics until 2011, is Advanced Sports Analytics in Fall 2026. The page still shows the old course's title and grades.
 
-This leaves out 79 entries of the 2026-27 spring edition. About 17 of them may be the same course renamed, which gets its entry back once it has grades again. `catalog-unmatched.csv` names the old course beside each entry left out.
+This leaves out 76 entries of the 2026-27 spring edition. About 14 of them may be the same course renamed, which gets its entry back once it has grades again. `catalog-unmatched.csv` names the old course beside each entry left out.
 
 ### Search
 

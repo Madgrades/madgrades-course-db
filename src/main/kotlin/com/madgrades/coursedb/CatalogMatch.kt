@@ -108,6 +108,7 @@ class CatalogMatcher(
         .sortedBy { it.termCode }
     val titled = offerings.lastOrNull { it.title.isNotEmpty() } ?: return null
     if (entry.title.isEmpty() || Titles.abbreviates(titled.title, entry.title)) return null
+    if (Titles.dropsWords(titled.title, entry.title)) return null
     val last = offerings.last().termCode
     // Closer than a full title has to be, so "Smr-Political Socialization" isn't "Seminar in
     // Contemporary Political Theory". A later term with no courses here, such as the summers of
