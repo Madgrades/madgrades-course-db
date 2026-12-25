@@ -40,7 +40,11 @@ class TitlesTest {
         )
       )
       .isTrue()
-    // The report runs words together, the catalog writes a name.
+    // The report runs words together, or writes a name with a capital inside.
+    assertThat(
+        Titles.abbreviates("UniverCity Year Experience", "UniverCity Year Guided Experience")
+      )
+      .isTrue()
     assertThat(
         Titles.abbreviates("InterSocPsych-Group", "Intermediate Social Psychology: Group Processes")
       )

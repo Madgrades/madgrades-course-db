@@ -133,13 +133,13 @@ object Titles {
    */
   fun abbreviates(short: String, full: String): Boolean {
     val fullWords = tokens(full)
-    var j = 0
-    for (word in shortTokens(short)) {
-      while (j < fullWords.size && !shortens(word, fullWords[j])) j++
-      if (j == fullWords.size) return false
-      j++
+    return readings(short).any { words ->
+      var j = 0
+      words.all { word ->
+        while (j < fullWords.size && !shortens(word, fullWords[j])) j++
+        j++ < fullWords.size
+      }
     }
-    return true
   }
 
   /**
@@ -148,13 +148,14 @@ object Titles {
    * to 4.
    */
   fun resembles(short: String, full: String, percent: Int = 60): Boolean {
-    val words = shortTokens(short).filter { it !in SMALL_WORDS }
-    if (words.isEmpty()) return false
     val fullWords = tokens(full)
-    val found = words.count { w ->
-      fullWords.any { f -> shortens(w, f) || sharesStart(w, f) }
+    return readings(short).any { reading ->
+      val words = reading.filter { it !in SMALL_WORDS }
+      val found = words.count { w ->
+        fullWords.any { f -> shortens(w, f) || sharesStart(w, f) }
+      }
+      words.isNotEmpty() && found * 100 >= words.size * percent
     }
-    return found * 100 >= words.size * percent
   }
 
   /** Whether [full] only drops words of [short], such as "Physical Agents in Rehab"'s last. */
@@ -209,8 +210,12 @@ object Titles {
   private fun tokens(text: String) =
     words(text.replace("&", " and ").replace(APOSTROPHES, "")).map { NUMBERS[it] ?: it }
 
-  /** A report title's words, reading words it runs together, "BusAnalytics", as two. */
-  private fun shortTokens(text: String) = tokens(text.replace(JOINED_WORDS, " "))
+  /**
+   * The ways to read a report title's words: as written ("UniverCity"), and with words it runs
+   * together ("BusAnalytics") apart.
+   */
+  private fun readings(text: String) =
+    listOf(tokens(text), tokens(text.replace(JOINED_WORDS, " "))).distinct()
 
   private val JOINED_WORDS = Regex("(?<=\\p{Ll}{2})(?=\\p{Lu}\\p{Ll}{2})")
 
